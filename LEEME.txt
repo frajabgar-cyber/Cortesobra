@@ -1,0 +1,6 @@
+SEÑALOBRA v0.8.7.2 — versión móvil PWA
+Publicación mediante Settings > Pages > Deploy from a branch > main > / (root).
+Abrir https://frajabgar-cyber.github.io/Cortesobra/ en Safari o Chrome y añadir a pantalla de inicio.
+El HTML original se distribuye en 19 bloques de texto, que index.html reúne y comprueba mediante SHA-256 antes de ejecutarlo.
+El service worker descarga los bloques y recursos para uso sin conexión. Comprobar el aviso de disponibilidad y probar en modo avión antes de utilizarlo en campo.
+Los proyectos se guardan mediante exportación/importación JSON, sin sincronización entre dispositivos. Prediseño no validado para implantación real.
