@@ -1,4 +1,4 @@
-const CACHE='senalobra-0872-github-v1';
+const CACHE='senalobra-0873-github-v1';
 const BASE=new URL('./',self.location.href);
 const URLS=['./','./index.html','./manifest.json','./icon-192.png','./icon-512.png','./icon-maskable.png',...Array.from({length:19},(_,i)=>'./app/part-'+String(i).padStart(2,'0')+'.txt?v=0872-1')];
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(URLS)).then(()=>self.skipWaiting())));
