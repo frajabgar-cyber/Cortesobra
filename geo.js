@@ -1,4 +1,4 @@
-/* SEÑALOBRA 0.9.5: perfil del terreno MDT05; PPKK y ámbito de señalización georreferenciado (experimental). */
+/* SEÑALOBRA 0.9.5.1: sentido automático en planos; perfil del terreno MDT05; PPKK y ámbito de señalización georreferenciado (experimental). */
 (function(){
 'use strict';
 const API='https://www.cartociudad.es/geocoder/api/geocoder/candidates';
@@ -15,8 +15,9 @@ function pkPair(initial,final){
  if(len<10||len>5000)throw Error('La longitud entre PPKK debe estar entre 10 y 5000 m.');
  return {a,b,dir:b>a?1:-1,len};
 }
-function syncPKPair(initial,end,direction,length,hint){
+function syncPKPair(initial,end,direction,length,hint,destination){
  initial.setCustomValidity('');end.setCustomValidity('');
+ if(destination)destination.value='';
  const hasA=!!initial.value.trim(),hasB=!!end.value.trim();
  length.readOnly=false;
  if(!hasA&&!hasB){direction.value='1';hint.textContent='';return null;}
@@ -27,7 +28,9 @@ function syncPKPair(initial,end,direction,length,hint){
  try{
   const p=pkPair(initial.value,end.value);
   direction.value=String(p.dir);length.value=String(p.len);length.readOnly=true;
-  hint.textContent=(p.dir===1?'Creciente':'Decreciente')+' · '+p.len+' m';
+  const sense=p.dir===1?'Creciente':'Decreciente';
+  hint.textContent=sense+' · '+p.len+' m';
+  if(destination)destination.value='PK '+sense.toLowerCase();
   return p;
  }catch(e){end.setCustomValidity(e.message);hint.textContent=e.message;return null;}
 }
@@ -331,8 +334,10 @@ function attachTerrain(out,axis,proposal,a,dir,parentSignal){
 function init(){
  const form=document.querySelector('#rightMain .config form');if(!form||document.getElementById('geoSection'))return;
  const first=form.querySelector('details');
- const initial=document.getElementById('pk'),direction=document.getElementById('direction'),length=document.getElementById('length');
+ const initial=document.getElementById('pk'),direction=document.getElementById('direction'),length=document.getElementById('length'),destination=document.getElementById('destination');
  if(!first||!initial||!direction||!length)return;
+ // El sentido de los PPKK es suficiente; conservar el dato interno para planos/exportaciones.
+ if(destination){const label=destination.previousElementSibling;if(label?.tagName==='LABEL'&&label.textContent.trim()==='Sentido / destino')label.remove();destination.style.display='none';destination.tabIndex=-1;destination.readOnly=true;destination.setAttribute('aria-hidden','true');}
  const row=initial.parentElement.parentElement;
  row.style.gridTemplateColumns='minmax(0,1fr) minmax(0,1fr)';
  const initialLabel=initial.parentElement.querySelector('label');initialLabel.textContent='PK inicial';initialLabel.htmlFor='pk';
@@ -354,7 +359,7 @@ function init(){
  const status=section.querySelector('#geoStatus'),out=mapBox.querySelector('#geoOutput'),btn=section.querySelector('#geoLocate'),province=section.querySelector('#geoProvince');
  const fields=['road','pk','direction'].map(id=>document.getElementById(id));let revision=0,controller,signature=null;
  document.querySelectorAll('input').forEach(el=>{if(el===end||el===fields[1]||/^(?:sh|shoulder)?pk(?:start|end|initial|final)?$/i.test(el.id)||el.pattern==='[0-9]{1,4}\\+[0-9]{3}')attachPKMask(el);});
- const sync=()=>syncPKPair(initial,end,direction,length,pkHint);
+ const sync=()=>syncPKPair(initial,end,direction,length,pkHint,destination);
  for(const el of [initial,end]){el.addEventListener('input',sync);el.addEventListener('change',sync);el.addEventListener('blur',sync);}
  sync();
  function invalidate(message=''){revision++;if(controller)controller.abort();out.replaceChildren();mapBox.hidden=true;status.textContent=message;btn.disabled=false;signature=null;}
@@ -363,7 +368,7 @@ function init(){
  section.addEventListener('change',e=>{e.stopPropagation();invalidate();});
  form.addEventListener('input',()=>invalidate());
  form.addEventListener('change',()=>invalidate());
- form.addEventListener('reset',()=>{end.value='';initial.setCustomValidity('');end.setCustomValidity('');length.readOnly=false;pkHint.textContent='';invalidate();});
+ form.addEventListener('reset',()=>{end.value='';if(destination)destination.value='';initial.setCustomValidity('');end.setCustomValidity('');length.readOnly=false;pkHint.textContent='';invalidate();});
  const monitor=()=>{if(signature!==null&&JSON.stringify(activeProposal())!==signature)invalidate('Propuesta modificada · vuelve a localizar el ámbito.');};
  const observer=new MutationObserver(monitor);
  for(const id of ['signLocations','panelTable']){const el=document.getElementById(id);if(el)observer.observe(el,{childList:true,subtree:true,characterData:true});}
