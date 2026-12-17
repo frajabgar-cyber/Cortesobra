@@ -1,4 +1,4 @@
-/* SEÑALOBRA 0.12.0: sentido automático en planos; perfil del terreno MDT05; PPKK y ámbito de señalización georreferenciado (experimental). */
+/* SEÑALOBRA 0.12.1: sentido automático en planos; perfil del terreno MDT05; PPKK y ámbito de señalización georreferenciado (experimental). */
 (function(){
 'use strict';
 const API='https://www.cartociudad.es/geocoder/api/geocoder/candidates';
@@ -1490,7 +1490,7 @@ function attachDriverView(slot,context,proposal,a,dir,model,parentSignal,saveStr
   const report=panel.querySelector('[data-export-status]');
   try{
    const raw=driverAxis(data.axis,a,dir,bounds[0],bounds[1]),recovery=curveChordRecovery(raw);
-   const payload={version:'0.12.0',road:proposal.road,pkOrigin:a,direction:dir,observerPK:Math.round(a+dir*station),observerStation:station,extent:bounds,reference:pointAtPK(data.axis,a),coordinates:'local east/north metres; s = nominal station from pkOrigin',rawAxis:raw,visualAxis:line.map(p=>({s:p.s,x:p.x,y:p.y,dx:p.dx,dy:p.dy})),recoveredIntervals:recovery.recoveredIntervals,protectedStraights:recovery.protectedStraights,suppressedTurns:recovery.suppressed,maximumSampledDeviation:line.deviation};
+   const payload={version:'0.12.1',road:proposal.road,pkOrigin:a,direction:dir,observerPK:Math.round(a+dir*station),observerStation:station,extent:bounds,reference:pointAtPK(data.axis,a),coordinates:'local east/north metres; s = nominal station from pkOrigin',rawAxis:raw,visualAxis:line.map(p=>({s:p.s,x:p.x,y:p.y,dx:p.dx,dy:p.dy})),recoveredIntervals:recovery.recoveredIntervals,protectedStraights:recovery.protectedStraights,suppressedTurns:recovery.suppressed,maximumSampledDeviation:line.deviation};
    const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob);
    const link=document.createElement('a');link.href=url;link.download='senalobra-eje-'+proposal.road+'-'+Math.round(a+dir*station)+'.json';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);
    report.textContent='Diagnóstico preparado. Incluye únicamente el eje cartográfico de este tramo, su reconstrucción y el PK del observador.';
@@ -1652,6 +1652,82 @@ function lateralDraft(v){
  });
  return {...v,start,end,finish,edge,cones,panels,transitionGap:diag/n,longGap:straight/k,half};
 }
+
+// Preseñalización de estudio del cierre interior. No es una reproducción literal de 3.5.1.
+// Referencias: 8.3-IC §§2 (calzada 2+2), 3.3, 3.4, 4.2, 5 y 6.2.
+function leftSignalSequence(start,finish,va,decel){
+ if(![start,finish,va,decel].every(Number.isFinite)||start>=finish||va<80||va>180||decel<5||decel>10)throw Error('Datos de velocidad no válidos.');
+ const required=(from,to,reaction)=> (reaction?2*from/3.6:0)+Math.max(0,from*from-to*to)/(7.2*decel);
+ const firstGap=Math.max(100,Math.ceil(required(va,100,true)/10)*10);
+ const secondGap=Math.max(300,Math.ceil(required(100,80,false)/10)*10);
+ const speed80=start-100,speed100=speed80-secondGap;
+ const rows=[
+  {key:'works',s:speed100-firstGap,qty:2},
+  {key:'speed100',value:100,s:speed100,qty:2},
+  {key:'mergeLeft',s:speed80-200,qty:2},
+  {key:'pass',s:speed80-100,qty:2},
+  {key:'speed100',value:80,s:speed80,qty:2}
+ ];
+ // Intervalo de ensayo conservador (no un intervalo fijo normativo): hay que medir
+ // desde el punto de percepción real y ajustar el límite de un minuto del §5.
+ const last=finish+50,repeatGap=800;
+ for(const base of [rows[3],rows[4]])for(let s=base.s+repeatGap;last-s>0&&last-(s-repeatGap)>repeatGap;s+=repeatGap){
+  // Mantener 50 m de separación respecto al fin; evitar dos estaciones contiguas.
+  if(last-s<50)s=last-50;
+  if(s>base.s)rows.push({...base,s,repeat:true});
+  if(last-s<=50)break;
+ }
+ // Si un último repetidor quedara dentro de la envolvente de otro, se señala revisión.
+ rows.push({key:'end',s:last,qty:1});
+ rows.sort((a,b)=>a.s-b.s);
+ return {rows,firstGap,secondGap,firstRequired:required(va,100,true),secondRequired:required(100,80,false),repeatGap,start:rows[0].s,end:last};
+}
+function leftSignalSides(row,m,c,category){
+ const width=dims(row.key,category)[0],envelope=Math.max(width,c.sw);
+ return (row.qty===2?['interior','exterior']:['exterior']).map(side=>{
+  const inner=side==='interior',gap=inner?c.gapIn:c.gapOut,available=inner?m.inside:m.outside+c.verge;
+  return {side,available,required:gap+envelope,fit:gap+envelope<=available+1e-8};
+ });
+}
+function renderLeftSignals(out,m,p,a,dir,raw,c,category){
+ const f=n=>Number(n).toFixed(2).replace('.',','),pk=s=>formatPK(Math.round(a+dir*s));
+ const heading=document.createElement('h3');heading.textContent='Señalización vertical · secuencia de estudio';out.firstElementChild.after(heading);
+ const info=document.createElement('p');info.className='notice';info.textContent='Adaptación propia al cierre interior conforme al supuesto general de la 8.3-IC. Secuencia inicial 100/80 km/h de ensayo y márgenes propuestos: no es una lámina oficial del Manual ni una solución aprobada. TR-500 condicionado a la restitución de la ordenación previa.';heading.after(info);
+ const tableWrap=document.createElement('div');tableWrap.style.overflowX='auto';
+ const table=document.createElement('table');table.style.minWidth='560px';table.innerHTML='<thead><tr><th>Estación</th><th>Señal</th><th>PK</th><th>Interior</th><th>Exterior</th></tr></thead>';
+ const tb=document.createElement('tbody');
+ const fitText=q=>q?(q.fit?'Cabe en sección':'NO CABE')+' · '+f(q.required)+' / '+f(q.available)+' m':'—';
+ p.rows.forEach((row,i)=>{
+  const tr=document.createElement('tr'),sides=leftSignalSides(row,m,c,category);
+  const title=assets[row.key].name+(row.value?' · '+row.value+' km/h':'')+(row.repeat?' · reiteración':'');
+  const cell=document.createElement('td');cell.textContent='S'+String(i+1).padStart(2,'0');tr.append(cell);
+  const icon=document.createElement('td'),pic=document.createElement('div');pic.style.cssText='width:44px;display:inline-block;vertical-align:middle;margin-right:6px';pic.innerHTML=graphic(row.key,row.value);pic.querySelector('svg').style.cssText='max-width:44px;width:100%;height:auto;max-height:52px';icon.append(pic,document.createTextNode(assets[row.key].code+' · '+title));tr.append(icon);
+  const k=document.createElement('td');k.textContent=pk(row.s);tr.append(k);
+  for(const side of ['interior','exterior']){const q=sides.find(v=>v.side===side),td=document.createElement('td');td.textContent=fitText(q);if(q&&!q.fit){td.style.color='#b91c1c';td.style.fontWeight='bold';}tr.append(td);}
+  tb.append(tr);
+ });
+ table.append(tb);tableWrap.append(table);info.after(tableWrap);
+ const summary=document.createElement('p');summary.className='hint';summary.textContent=p.rows.length+' estaciones · '+p.rows.reduce((n,r)=>n+r.qty,0)+' señales verticales de ensayo. Encaje: espacio requerido / disponible; interior limitado al arcén (sin mediana), exterior según arcén y espacio adicional declarado. No verifica barreras, taludes ni obstáculos.';tableWrap.after(summary);
+ const checks=document.createElement('h3');checks.textContent='Comprobaciones y condiciones pendientes';summary.after(checks);
+ const list=document.createElement('ul');
+ const pairs=[
+  '§3.3–3.4 · VA '+(raw.vaKnown?'declarada: ':'no medida; ensayo: ')+raw.va+' km/h. Deceleración '+raw.decel+' km/h/s; rasante horizontal. TP-18 → TR-301 (100): '+p.firstGap+' m (cálculo '+f(p.firstRequired)+' m); 100 → 80: '+p.secondGap+' m (cálculo '+f(p.secondRequired)+' m). Verificar visibilidad sucesiva y velocidad real.',
+  '§4.2 · Cuña '+m.taper+' m; referencia mínima '+f(m.w*80/1.6)+' m para VL 80.',
+  '§5 · Reiteraciones de ensayo a intervalos de hasta '+p.repeatGap+' m por tipo; verificar en campo el tiempo desde la percepción, las separaciones y la señalización ordinaria.',
+  '§6.2.1 · Paneles de referencia: '+(m.taper>150?4:3)+'; adoptados '+m.panels.length+'. Comprobar percepción, estabilidad y encaje de todos los paneles. Conos TB-6 en cuña: '+f(m.transitionGap)+' m.',
+  '§6.2.4 · '+(raw.risk==='high'?'Riesgo grave: estudiar TB-7 / TB-11 o TB-8 / TB-9 según el soporte, y defensa si procede.':raw.risk==='low'?'Riesgo declarado bajo: estudiar TB-5 y, si procede, TB-13.':'Riesgo sin evaluar: no puede seleccionarse el balizamiento longitudinal definitivo.')+' Los conos longitudinales del esquema son ilustrativos.',
+  'Anchura libre: '+(raw.clearWidth===null?'pendiente de medir.':f(raw.clearWidth)+' m declarados; contrastar con tabla 2, sección y obstáculos reales.')+' No equivale al ancho nominal del carril.',
+  'Accesos de personal y equipos, resguardo, recuperación, visibilidad, afección al tráfico, defensa y señalización previa: pendientes de revisión.',
+  ...(p.rows.some((r,i)=>i>0&&r.s-p.rows[i-1].s<50)?['Hay estaciones próximas entre sí: revisar separación y soportes antes de adoptar.']:[]),
+  ...(raw.hours===null?['Duración no definida: confirmar carácter diurno y de corta duración.']:[])
+ ];
+ for(const s of pairs){const li=document.createElement('li');li.textContent=s;list.append(li);}checks.after(list);
+ const refs=document.createElement('p');refs.className='hint';
+ const link=document.createElement('a');link.href='https://www.boe.es/buscar/doc.php?id=BOE-A-1987-21608';link.target='_blank';link.rel='noopener';link.textContent='8.3-IC (BOE)';
+ const ex=document.createElement('a');ex.href='https://cdn.fomento.gob.es/portal-web-drupal/49-M-14700/3/anejo_10_soluciones_al_trafico_fiii_v04_14-m114700-3.pdf';ex.target='_blank';ex.rel='noopener';ex.textContent='Anejo 10, §2.3.4, proyecto A-2 (ejemplo de adaptación parcial de 3.5.1)';
+ refs.append(link,document.createTextNode(' · '),ex);list.after(refs);
+}
+
 function drawLateralDraft(out,m,a,dir){
  const {inside,outside,w,start,end,len,finish}=m;
  const h=310,W=820,min=start-Math.max(25,(finish-start)*.07),max=finish+Math.max(25,(finish-start)*.07);
@@ -1679,7 +1755,7 @@ function drawLateralDraft(out,m,a,dir){
  const msg=document.createElement('p');msg.className='hint';msg.textContent='Panel '+m.panelCode+' · chevrones hacia la '+(left?'derecha':'izquierda')+' · ancho de envolvente '+f(m.half*2)+' m. Se usa solo el arcén adyacente, sin invadir la mediana. Conos: separación de ensayo '+f(m.transitionGap)+' m en cuña y '+f(m.longGap)+' m en tramo longitudinal.';out.append(msg);
  const wrap=document.createElement('div');wrap.style.overflowX='auto';const table=document.createElement('table');
  table.innerHTML='<thead><tr><th>Panel de ensayo</th><th>PK</th><th>Encaje transversal</th></tr></thead><tbody>'+m.panels.map((p,i)=>'<tr><td>P'+(i+1)+'</td><td>'+pk(p.s)+'</td><td>'+ (p.fit?'Cabe en sección teórica':'NO CABE · revisar espacio y solución')+'</td></tr>').join('')+'</tbody>';wrap.append(table);out.append(wrap);
- const warning=document.createElement('p');warning.className='notice';warning.textContent='Pendiente: preseñalización, secuencia de velocidades, idoneidad del número y posición de paneles, anchura libre real, visibilidad, acceso a la zona de obra, balizamiento longitudinal según riesgo y solución de recuperación. No es un esquema normativo completo, ni medición contractual, ni autorización de implantación.';out.append(warning);
+ const warning=document.createElement('p');warning.className='notice';warning.textContent='Pendiente: idoneidad de la secuencia de estudio y del número y posición de paneles, anchura libre real, visibilidad, acceso a la zona de obra, balizamiento longitudinal según riesgo y solución de recuperación. No es un esquema normativo completo, ni medición contractual, ni autorización de implantación.';out.append(warning);
 }
 
 function init(){
@@ -1800,7 +1876,7 @@ function init(){
  const leftSelected=()=>caseSelect.value==='left';
  async function generateLeft(locate){
   clearStreetSession();resume=null;invalidate();const rev=revision;
-  showBlocked('CIERRE IZQUIERDO · prediseño geométrico experimental. No apto para implantación.');
+  showBlocked('CIERRE IZQUIERDO · prediseño de señalización experimental. No apto para implantación.');
   document.getElementById('nightRoute').classList.add('hidden');
   if(!form.reportValidity())return;
   const c=new AbortController();controller=c;const timer=setTimeout(()=>c.abort(),75000);btn.disabled=true;
@@ -1817,26 +1893,34 @@ function init(){
    const min=v('width')*v('speed')/1.6;
    if(v('taper')<min)throw Error('Transición inferior a la referencia de cálculo existente ('+Math.ceil(min)+' m). Revisar longitud adoptada.');
    const m=lateralDraft({side:'left',w:v('width'),len,taper:v('taper'),buffer:v('buffer'),recovery:v('recovery'),inside:v('inside'),outside:v('outside'),spacing:v('spacing'),workSpacing:v('workSpacing'),coneBase:v('coneBase'),panelCount:sel('panelMode')==='manual'?v('panelCount'):v('taper')>150?4:3,panelWidth:dims(panelCode==='TB-1'?'tb1':'tb2',category)[0],supportWidth:v('supportWidth'),supportDepth:v('supportDepth'),clearance:v('panelClearance'),panelCode});
-   const bounds=[a+dir*m.start,a+dir*m.finish];
+   if(v('existing')!==120||v('speed')!==80)throw Error('La secuencia de estudio de esta versión se limita a aproximación señalizada de 120 km/h y cierre a 80 km/h; otras secuencias requieren justificación.');
+   const rawNorm={...normInputs(v('existing')),risk:sel('risk')};
+   const signConfig={sw:v('signSupportW'),gapIn:v('signGapIn'),gapOut:v('signGapOut'),verge:v('signVerge')};
+   if(v('signHeight')<1&&sel('signSupport')!=='tripod')throw Error('Altura inferior a 1 m: el modelo solo admite soporte tipo trípode con justificación.');
+   if(Math.abs(v('signHeight')-1)>1e-8&&!sel('signReason').trim())throw Error('Justifica la altura de implantación distinta de 1 m.');
+   const p=leftSignalSequence(m.start,m.finish,rawNorm.va,rawNorm.decel);
+   const badSigns=p.rows.some(row=>leftSignalSides(row,m,signConfig,category).some(q=>!q.fit));
+   const bounds=[a+dir*p.start,a+dir*p.end];
    if(Math.min(...bounds)<0||Math.max(...bounds)>9999999)throw Error('Ámbito fuera del rango de PPKK.');
-   mapBox.querySelector('summary').textContent='Cierre izquierdo · prediseño geométrico';
+   mapBox.querySelector('summary').textContent='Cierre izquierdo · señalización y geometría';
    mapBox.hidden=false;mapBox.open=true;
    const title=document.createElement('h3');title.textContent=road+' · '+formatPK(a)+' → '+formatPK(b)+' · carril izquierdo';out.append(title);
    drawLateralDraft(out,m,a,dir);
-   status.textContent=m.panels.every(p=>p.fit)?'Prediseño geométrico · revisión técnica pendiente.':'Prediseño geométrico · hay paneles que no caben.';
+   renderLeftSignals(out,m,p,a,dir,rawNorm,signConfig,category);
+   status.textContent=m.panels.every(p=>p.fit)&&!badSigns?'Prediseño · revisión técnica pendiente.':'Prediseño · hay paneles o señales que no caben.';
    if(!locate)return;
    if(!/^\d{1,2}$/.test(raw)||Number(raw)<1||Number(raw)>52)throw Error('Código INE inválido.');
    const low=Math.floor(Math.min(...bounds)/1000),high=Math.ceil(Math.max(...bounds)/1000),kms=Array.from({length:high-low+1},(_,i)=>low+i);
    if(kms.length>12)throw Error('Ámbito demasiado largo para la consulta automática.');
-   status.textContent='Localizando el ámbito geométrico en IGN…';
+   status.textContent='Localizando el ámbito de señalización en IGN…';
    const entries=[];for(let i=0;i<kms.length;i+=4)entries.push(...await Promise.all(kms.slice(i,i+4).map(k=>query(road,k,code,c.signal))));
    const axis=await reconstruct(entries,dir,...bounds,c.signal);
    if(rev!==revision||c.signal.aborted||!leftSelected())return;
    const pts=[a,b].map(pk=>({...pointAtPK(axis,pk),pk}));
-   const stages=[['Transición',m.start,m.end,'#f97316'],['Resguardo',m.end,0,'#fb923c'],['Obra',0,len,'#ef4444'],['Recuperación',len,m.finish,'#22c55e']].filter(t=>t[2]>t[1]);
-   const heading=document.createElement('h3');heading.textContent='Ámbito geométrico sobre ortofoto';out.append(heading);
-   showMap(out,pts,axis,{stages:stages.map(([label,l,h,color])=>({label,color,line:axisSlice(axis,a+dir*l,a+dir*h)})),markers:[]},null,false,'PNOA / IGN · sobre el eje seleccionado: naranja transición / resguardo, rojo obra, verde recuperación; azul calzada opuesta si disponible. No se dibujan posiciones transversales ni señales en el mapa.');
-   status.textContent='Prediseño localizado · '+(m.panels.some(p=>!p.fit)?'Hay paneles que no caben. ':'')+'Revisar espacio, visibilidad y señalización completa.';
+   const stages=[['Preseñalización',p.start,m.start,'#facc15'],['Transición',m.start,m.end,'#f97316'],['Resguardo',m.end,0,'#fb923c'],['Obra',0,len,'#ef4444'],['Recuperación',len,p.end,'#22c55e']].filter(t=>t[2]>t[1]);
+   const heading=document.createElement('h3');heading.textContent='Ámbito de señalización sobre ortofoto';out.append(heading);
+   showMap(out,pts,axis,{stages:stages.map(([label,l,h,color])=>({label,color,line:axisSlice(axis,a+dir*l,a+dir*h)})),markers:p.rows.map((row,i)=>({number:i+1,items:[{label:'S'+String(i+1).padStart(2,'0'),name:assets[row.key].code+(row.value?' '+row.value:'')}],...pointAtPK(axis,a+dir*row.s)}))},null,false,'PNOA / IGN · amarillo preseñalización, naranja transición / resguardo, rojo obra, verde recuperación y salida; azul calzada opuesta si disponible. Los números corresponden a estaciones de señales sobre el eje, no a posiciones transversales aprobadas.');
+   status.textContent='Prediseño localizado · '+(m.panels.some(p=>!p.fit)||badSigns?'Hay paneles o señales que no caben. ':'')+'Revisar espacio, visibilidad y señalización completa.';
   }catch(e){if(rev===revision)status.textContent=(e.name==='AbortError'?'IGN: consulta cancelada o tiempo agotado.':e.message)+' · No apto para implantación.';}finally{clearTimeout(timer);if(rev===revision){btn.disabled=false;if(matchMedia('(max-width:850px)').matches&&!mapBox.hidden)mapBox.scrollIntoView({block:'start',behavior:'smooth'});}}
  }
  form.addEventListener('submit',e=>{if(leftSelected()){e.preventDefault();e.stopImmediatePropagation();generateLeft(false);}},true);
