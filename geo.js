@@ -1,4 +1,4 @@
-/* SEÑALOBRA 0.10.9: sentido automático en planos; perfil del terreno MDT05; PPKK y ámbito de señalización georreferenciado (experimental). */
+/* SEÑALOBRA 0.11.0: sentido automático en planos; perfil del terreno MDT05; PPKK y ámbito de señalización georreferenciado (experimental). */
 (function(){
 'use strict';
 const API='https://www.cartociudad.es/geocoder/api/geocoder/candidates';
@@ -271,11 +271,11 @@ function placementCSV(items,road,dir,cal={uniform:0,points:[]}){
  const values=placementGeoJSON(items,road,dir,cal).features.map(f=>{const p=f.properties;return [p.id,p.tipo,p.codigo,p.elemento,p.carretera,p.pk,p.sentido,p.estacion_m,p.margen,p.offset_m,p.correccion_eje_m,p.offset_igr_m,f.geometry.coordinates[0],f.geometry.coordinates[1],p.estado,p.referencia];});
  return '\ufeff'+[cols,...values].map(row=>row.map(v=>typeof v==='number'?String(v):safe(v)).join(';')).join('\r\n');
 }
-function attachPlacement(out,axis,proposal,a,dir,model,parentSignal){
+function attachPlacement(out,axis,proposal,a,dir,model,parentSignal,initialCal={uniform:0,points:[]},onCalibration=()=>{}){
  const panel=document.createElement('details');panel.className='configGroup';
- panel.innerHTML='<summary>Implantación georreferenciada · ensayo</summary><p class="notice">Se parte del eje IGR-RT como centro supuesto de la calzada. Puedes ajustarlo manualmente sobre la ortofoto y se aplican los desplazamientos transversales de la sección configurada. No se conocen los bordes reales, peraltes, obstáculos ni anchuras medidas. Coordenadas aproximadas, no aptas para replanteo ni para certificar implantación.</p><p data-place-status class="hint" role="status" aria-live="polite"></p><div data-place-controls hidden><div class="two"><div><label>Elementos<select data-place-kind><option value="all">Todos</option><option value="sign">Señales</option><option value="panel">Paneles</option><option value="cone">Conos</option><option value="baliza">Balizas</option></select></label></div><div><label>Escala del mapa<select data-place-scale><option value="detail">Detalle local</option><option value="overview">Todo el ámbito</option></select></label></div></div><label>Elemento<select data-place-select></select></label><p data-place-info class="hint" aria-live="polite"></p><div data-place-map></div><details class="configGroup" open><summary>Ajuste transversal de la calzada</summary><p class="hint">Compara el eje cian y los bordes blancos teóricos de los carriles con la ortofoto. Elige un ajuste uniforme o fija correcciones en los PK de los elementos seleccionados. En modo local se interpola entre puntos y se prolonga el valor extremo fuera de ellos. No modifica los planos esquemáticos, cálculos, ni visor de visibilidad.</p><label>Modo de edición<select data-cal-mode><option value="uniform">Uniforme · sustituye los puntos</option><option value="local">Local · PK del elemento</option></select></label><div class="two" style="align-items:end"><div><label>Corrección del eje (m)<input data-cal-offset type="number" min="-10" max="10" step="0.01" value="0"></label></div><button type="button" data-cal-apply>Aplicar ajuste</button></div><div class="buttons"><button type="button" class="secondary" data-cal-minus>−0,25 m · izquierda</button><button type="button" class="secondary" data-cal-plus>+0,25 m · derecha</button><button type="button" class="secondary" data-cal-delete>Eliminar punto actual</button><button type="button" class="secondary" data-cal-reset>Restablecer eje IGN</button></div><p data-cal-info class="hint" role="status" aria-live="polite"></p><div data-cal-points></div></details><div class="buttons"><button type="button" class="secondary" data-place-csv>CSV · todos los elementos</button><button type="button" class="secondary" data-place-json>GeoJSON · todos los elementos</button></div><p class="hint">WGS84 (longitud, latitud). Offset respecto al eje supuesto: positivo a la derecha y negativo a la izquierda según el sentido de marcha. Las posiciones se exportan como centros teóricos, con la corrección del eje y el offset total respecto al IGN. El ajuste dura hasta recalcular o cerrar esta localización. Exporta antes de salir si quieres conservarlo. No son coordenadas topográficas.</p></div>';
+ panel.innerHTML='<summary>Implantación georreferenciada · ensayo</summary><p class="notice">Se parte del eje IGR-RT como centro supuesto de la calzada. Puedes ajustarlo manualmente sobre la ortofoto y se aplican los desplazamientos transversales de la sección configurada. No se conocen los bordes reales, peraltes, obstáculos ni anchuras medidas. Coordenadas aproximadas, no aptas para replanteo ni para certificar implantación.</p><p data-place-status class="hint" role="status" aria-live="polite"></p><div data-place-controls hidden><div class="two"><div><label>Elementos<select data-place-kind><option value="all">Todos</option><option value="sign">Señales</option><option value="panel">Paneles</option><option value="cone">Conos</option><option value="baliza">Balizas</option></select></label></div><div><label>Escala del mapa<select data-place-scale><option value="detail">Detalle local</option><option value="overview">Todo el ámbito</option></select></label></div></div><label>Elemento<select data-place-select></select></label><p data-place-info class="hint" aria-live="polite"></p><div data-place-map></div><details class="configGroup" open><summary>Ajuste transversal de la calzada</summary><p class="hint">Compara el eje cian y los bordes blancos teóricos de los carriles con la ortofoto. Elige un ajuste uniforme o fija correcciones en los PK de los elementos seleccionados. En modo local se interpola entre puntos y se prolonga el valor extremo fuera de ellos. No modifica los planos esquemáticos, cálculos, ni visor de visibilidad.</p><label>Modo de edición<select data-cal-mode><option value="uniform">Uniforme · sustituye los puntos</option><option value="local">Local · PK del elemento</option></select></label><div class="two" style="align-items:end"><div><label>Corrección del eje (m)<input data-cal-offset type="number" min="-10" max="10" step="0.01" value="0"></label></div><button type="button" data-cal-apply>Aplicar ajuste</button></div><div class="buttons"><button type="button" class="secondary" data-cal-minus>−0,25 m · izquierda</button><button type="button" class="secondary" data-cal-plus>+0,25 m · derecha</button><button type="button" class="secondary" data-cal-delete>Eliminar punto actual</button><button type="button" class="secondary" data-cal-reset>Restablecer eje IGN</button></div><p data-cal-info class="hint" role="status" aria-live="polite"></p><div data-cal-points></div></details><div class="buttons"><button type="button" class="secondary" data-place-csv>CSV · todos los elementos</button><button type="button" class="secondary" data-place-json>GeoJSON · todos los elementos</button></div><p class="hint">WGS84 (longitud, latitud). Offset respecto al eje supuesto: positivo a la derecha y negativo a la izquierda según el sentido de marcha. Las posiciones se exportan como centros teóricos, con la corrección del eje y el offset total respecto al IGN. Guarda la obra en Mis proyectos para conservar el ajuste y recuperarlo más adelante. Sin guardar, se pueden perder los cambios. No son coordenadas topográficas.</p></div>';
  const status=panel.querySelector('[data-place-status]'),controls=panel.querySelector('[data-place-controls]'),kind=panel.querySelector('[data-place-kind]'),scale=panel.querySelector('[data-place-scale]'),select=panel.querySelector('[data-place-select]'),info=panel.querySelector('[data-place-info]'),map=panel.querySelector('[data-place-map]');
- let items=null,baseItems=null,list=[],ref=null,rawLine=null,cal={uniform:0,points:[]};
+ let items=null,baseItems=null,list=[],ref=null,rawLine=null,cal=initialCal;
  const calMode=panel.querySelector('[data-cal-mode]'),calOffset=panel.querySelector('[data-cal-offset]'),calInfo=panel.querySelector('[data-cal-info]'),calPoints=panel.querySelector('[data-cal-points]'),calDelete=panel.querySelector('[data-cal-delete]');
  const fmt=n=>Number(n.toFixed(2)).toLocaleString('es-ES');
  const draw=()=>{
@@ -307,7 +307,7 @@ function attachPlacement(out,axis,proposal,a,dir,model,parentSignal){
   if(parentSignal.aborted||!baseItems)return;
   try{
    const selected=list[Number(select.value)]?.id;const nextItems=calibratedPlacement(baseItems,rawLine,ref,next);
-   cal=next;items=nextItems;list=items.filter(p=>kind.value==='all'||p.kind===kind.value);
+   cal=next;items=nextItems;onCalibration(cal);list=items.filter(p=>kind.value==='all'||p.kind===kind.value);
    const i=list.findIndex(p=>p.id===selected);if(i>=0)select.value=String(i);
    draw();if(!list.length)drawCalibrationList();
   }catch(e){calInfo.textContent='No se aplica: '+e.message;}
@@ -1490,7 +1490,7 @@ function attachDriverView(slot,context,proposal,a,dir,model,parentSignal,saveStr
   const report=panel.querySelector('[data-export-status]');
   try{
    const raw=driverAxis(data.axis,a,dir,bounds[0],bounds[1]),recovery=curveChordRecovery(raw);
-   const payload={version:'0.10.9',road:proposal.road,pkOrigin:a,direction:dir,observerPK:Math.round(a+dir*station),observerStation:station,extent:bounds,reference:pointAtPK(data.axis,a),coordinates:'local east/north metres; s = nominal station from pkOrigin',rawAxis:raw,visualAxis:line.map(p=>({s:p.s,x:p.x,y:p.y,dx:p.dx,dy:p.dy})),recoveredIntervals:recovery.recoveredIntervals,protectedStraights:recovery.protectedStraights,suppressedTurns:recovery.suppressed,maximumSampledDeviation:line.deviation};
+   const payload={version:'0.11.0',road:proposal.road,pkOrigin:a,direction:dir,observerPK:Math.round(a+dir*station),observerStation:station,extent:bounds,reference:pointAtPK(data.axis,a),coordinates:'local east/north metres; s = nominal station from pkOrigin',rawAxis:raw,visualAxis:line.map(p=>({s:p.s,x:p.x,y:p.y,dx:p.dx,dy:p.dy})),recoveredIntervals:recovery.recoveredIntervals,protectedStraights:recovery.protectedStraights,suppressedTurns:recovery.suppressed,maximumSampledDeviation:line.deviation};
    const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob);
    const link=document.createElement('a');link.href=url;link.download='senalobra-eje-'+proposal.road+'-'+Math.round(a+dir*station)+'.json';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);
    report.textContent='Diagnóstico preparado. Incluye únicamente el eje cartográfico de este tramo, su reconstrucción y el PK del observador.';
@@ -1595,6 +1595,43 @@ function attachDriverView(slot,context,proposal,a,dir,model,parentSignal,saveStr
  })();
 }
 
+const PROJECT_KEY='senalobra:projects:v1',PROJECT_LIMIT=50;
+function validatedCalibration(value,proposal){
+ if(value==null)return {uniform:0,points:[]};
+ if(!Number.isFinite(value.uniform)||Math.abs(value.uniform)>10||!Array.isArray(value.points)||value.points.length>30)throw Error('Ajuste cartográfico inválido.');
+ const points=value.points.map(p=>{
+  if(!p||!Number.isFinite(p.s)||p.s<proposal.start-1e-5||p.s>proposal.end+1e-5||!Number.isFinite(p.offset)||Math.abs(p.offset)>10)throw Error('Punto de ajuste fuera del ámbito.');
+  return {s:p.s,offset:p.offset};
+ }).sort((a,b)=>a.s-b.s);
+ if(points.some((p,i)=>i&&p.s-points[i-1].s<=1e-5))throw Error('Puntos de ajuste duplicados.');
+ return {uniform:value.uniform,points};
+}
+function validateProjectState(state){
+ if(!state||!state.values||typeof state.values!=='object'||Array.isArray(state.values)||typeof state.proposal!=='string'||state.proposal.length>40000)throw Error('Formato de proyecto no válido.');
+ const values=Object.create(null);
+ for(const [key,value] of Object.entries(state.values)){
+  if(!/^[a-zA-Z][a-zA-Z0-9_-]{0,80}$/.test(key)||!(typeof value==='boolean'||typeof value==='string'&&value.length<=1000&&!/[<>]/.test(value)))throw Error('Campo guardado no válido.');
+  values[key]=value;
+ }
+ if(values.case!=='right'||typeof values.road!=='string'||!/^[A-Z0-9-]{1,20}$/.test(norm(values.road))||!/^\d{1,2}$/.test(values.geoProvince)||Number(values.geoProvince)<1||Number(values.geoProvince)>52)throw Error('El gestor admite por ahora cierre de carril derecho con carretera y provincia válidas.');
+ const pair=pkPair(values.pk||'',values.geoEnd||''),p=JSON.parse(state.proposal);
+ if(!p||p.road!==norm(values.road)||p.pk!==values.pk||p.dir!==pair.dir||p.len!==pair.len||!Number.isFinite(p.start)||!Number.isFinite(p.end)||p.start>0||p.end<pair.len||p.start < -20000||p.end>20000)throw Error('Localización o ámbito guardado incompatible.');
+ if(!Array.isArray(state.rows)||state.rows.length<1||state.rows.length>100||!state.rows.every(v=>Number.isFinite(v)&&Math.abs(v)<=20000)||!Array.isArray(state.panels)||state.panels.length<2||state.panels.length>30||!state.panels.every(v=>Number.isFinite(v)&&Math.abs(v)<=20000))throw Error('Estaciones guardadas inválidas.');
+ return {version:1,values,proposal:state.proposal,rows:state.rows.slice(),panels:state.panels.slice(),calibration:validatedCalibration(state.calibration,p)};
+}
+function readProjects(storage){
+ const raw=storage.getItem(PROJECT_KEY);if(raw==null)return [];
+ let data;try{data=JSON.parse(raw);}catch(_){throw Error('El almacén local no se puede leer. No se sobrescribirá.');}
+ if(!Array.isArray(data)||data.length>PROJECT_LIMIT)throw Error('Almacén local incompatible. No se sobrescribirá.');
+ const ids=new Set();return data.map(p=>{
+  if(!p||typeof p.id!=='string'||!/^[a-zA-Z0-9-]{1,80}$/.test(p.id)||typeof p.name!=='string'||!p.name.trim()||p.name.length>100||!Number.isFinite(p.created)||!Number.isFinite(p.updated))throw Error('Proyecto local incompatible.');
+  if(ids.has(p.id))throw Error('Identificadores de proyecto duplicados.');ids.add(p.id);return {...p,state:validateProjectState(p.state)};
+ });
+}
+function writeProjects(storage,projects){
+ if(projects.length>PROJECT_LIMIT)throw Error('Límite de '+PROJECT_LIMIT+' proyectos. Exporta y elimina alguno para continuar.');
+ storage.setItem(PROJECT_KEY,JSON.stringify(projects));
+}
 function init(){
  const form=document.querySelector('#rightMain .config form');if(!form||document.getElementById('geoSection'))return;
  const first=form.querySelector('details');
@@ -1631,20 +1668,27 @@ function init(){
  function resetDriver(){launchDriver=null;real.replaceChildren();mode.options[1].disabled=true;mode.options[1].textContent='Geometría real · localizar primero';mode.value='schematic';switchDriver();}
 
  const status=section.querySelector('#geoStatus'),out=mapBox.querySelector('#geoOutput'),btn=section.querySelector('#geoLocate'),province=section.querySelector('#geoProvince');
- const fields=['road','pk','direction'].map(id=>document.getElementById(id));let revision=0,controller,signature=null;
+ const fields=['road','pk','direction'].map(id=>document.getElementById(id));let revision=0,controller,signature=null,calibration={uniform:0,points:[]},activeProjectId=null;
  // Borrador local para volver desde Street View. La cartografía se reconstruye con el motor habitual.
  const storageKey='senalobra:streetview:v1';
  let resume=null;
  function clearStreetSession(){try{localStorage.removeItem(storageKey);}catch(_){}}
+ function formValues(){
+  const values=Object.create(null);
+  for(const el of form.querySelectorAll('input[id],select[id],textarea[id]')){
+   if(['file','password','button','submit','reset'].includes(el.type))continue;
+   values[el.id]=['checkbox','radio'].includes(el.type)?el.checked:el.value;
+  }
+  return values;
+ }
+ function captureProject(){
+  const p=activeProposal();if(!p)throw Error('Genera primero una propuesta válida de cierre de carril derecho.');
+  return validateProjectState({version:1,values:formValues(),proposal:JSON.stringify(p),rows:M.rows.map(r=>r.s),panels:M.panels.map(p=>p.s),calibration});
+ }
  function saveStreetSession(view){
   try{
    if(signature===null||signature!==JSON.stringify(activeProposal()))return false;
-   const values={};
-   for(const el of form.querySelectorAll('input[id],select[id],textarea[id]')){
-    if(['file','password','button','submit','reset'].includes(el.type))continue;
-    values[el.id]=['checkbox','radio'].includes(el.type)?el.checked:el.value;
-   }
-   const state={version:1,time:Date.now(),values,proposal:signature,rows:M.rows.map(r=>r.s),panels:M.panels.map(p=>p.s),view};
+   const state={...captureProject(),time:Date.now(),view,projectId:activeProjectId};
    localStorage.setItem(storageKey,JSON.stringify(state));return true;
   }catch(_){return false;}
  }
@@ -1655,16 +1699,21 @@ function init(){
    return state;
   }catch(_){clearStreetSession();return null;}
  }
- function restoreStreetSession(state){
+ function restoreFormValues(values){
   for(const el of form.querySelectorAll('input[id],select[id],textarea[id]')){
-   if(!Object.prototype.hasOwnProperty.call(state.values,el.id))continue;
-   const value=state.values[el.id];
+   if(!Object.prototype.hasOwnProperty.call(values,el.id))continue;
+   const value=values[el.id];
    if(['checkbox','radio'].includes(el.type)){if(typeof value==='boolean')el.checked=value;}
    else if(typeof value==='string'&&!['file','password','button','submit','reset'].includes(el.type)){
     if(el.tagName!=='SELECT'||[...el.options].some(o=>o.value===value&&!o.disabled))el.value=value;
    }
   }
-  first.open=true;sync();build();
+ }
+ function restoreStreetSession(state,strict=false){
+  if(strict){const expected=formValues();for(const key of Object.keys(expected))if(!Object.prototype.hasOwnProperty.call(state.values,key)||typeof state.values[key]!==typeof expected[key])throw Error('Falta el parámetro '+key+'; el proyecto no es compatible con esta versión.');}
+  restoreFormValues(state.values);
+  if(strict){const restored=formValues();for(const key of Object.keys(restored))if(restored[key]!==state.values[key])throw Error('No se pudo restaurar '+key+'.');}
+  first.open=true;sync();if(strict&&!form.reportValidity())throw Error('Los parámetros guardados requieren revisión.');build();
   if(!activeProposal())throw Error('Los parámetros requieren revisión.');
   if(!Array.isArray(state.rows)||state.rows.length!==M.rows.length||!state.rows.every(v=>Number.isFinite(v)&&Math.abs(v)<=20000)||!Array.isArray(state.panels)||state.panels.length!==M.panels.length||!state.panels.every(v=>Number.isFinite(v)&&v>=M.start&&v<=M.end))throw Error('Edición de estaciones incompatible.');
   const panels=state.panels.map(s=>({s,x:panelXAtStation(s,M)}));
@@ -1680,7 +1729,7 @@ function init(){
  const sync=()=>syncPKPair(initial,end,direction,length,pkHint,destination);
  for(const el of [initial,end]){el.addEventListener('input',sync);el.addEventListener('change',sync);el.addEventListener('blur',sync);}
  sync();
- function invalidate(message=''){resetDriver();revision++;if(controller)controller.abort();out.replaceChildren();mapBox.hidden=true;status.textContent=message;btn.disabled=false;signature=null;}
+ function invalidate(message=''){resetDriver();revision++;if(controller)controller.abort();out.replaceChildren();mapBox.hidden=true;status.textContent=message;btn.disabled=false;signature=null;calibration={uniform:0,points:[]};}
  // Los campos cartográficos no modifican por sí solos el modelo de señalización.
  section.addEventListener('input',e=>{e.stopPropagation();clearStreetSession();resume=null;invalidate();});
  section.addEventListener('change',e=>{e.stopPropagation();clearStreetSession();resume=null;invalidate();});
@@ -1694,6 +1743,7 @@ function init(){
  observer.observe(output,{attributes:true,attributeFilter:['class']});
  btn.addEventListener('click',async()=>{
  const returning=resume;resume=null;if(!returning)clearStreetSession();
+ const priorCal=signature!==null&&signature===JSON.stringify(activeProposal())?calibration:null;
  invalidate();const rev=revision;btn.disabled=true;const c=new AbortController();controller=c;const timer=setTimeout(()=>c.abort(),75000);
  try{
  const road=norm(fields[0].value),raw=province.value.trim(),code=raw.padStart(2,'0');
@@ -1707,6 +1757,7 @@ function init(){
  }
  if(!proposal||proposal.road!==road||proposal.pk!==fields[1].value||proposal.dir!==dir||proposal.len!==len)throw Error('No hay una propuesta válida de cierre derecho. Consulta los avisos del cálculo.');
  signature=JSON.stringify(proposal);
+ calibration=validatedCalibration(returning?.calibration??priorCal,proposal);
  const bounds=[a+dir*proposal.start,a+dir*proposal.end];
  if(Math.min(...bounds)<0||Math.max(...bounds)>9999999)throw Error('Parte de la señalización queda fuera del rango de PPKK.');
  const entriesCache=new Map();
@@ -1738,7 +1789,7 @@ function init(){
  if(plan){const info=document.createElement('p');info.className='hint';info.textContent='Ámbito '+formatPK(Math.round(bounds[0]))+' → '+formatPK(Math.round(bounds[1]))+' · '+Math.round(proposal.end-proposal.start)+' m nominales · '+Math.round(axis.length)+' m sobre eje cartográfico.';out.append(info);}
  showMap(out,pts,axis,plan);if(plan){
   renderProposal(out,plan);
-  attachPlacement(out,axis,proposal,a,dir,M,c.signal);
+  attachPlacement(out,axis,proposal,a,dir,M,c.signal,calibration,next=>{if(rev===revision&&!c.signal.aborted)calibration=next;});
   let analysis;
   const context=()=>analysis||(analysis=(async()=>{
    const ac=new AbortController(),cancel=()=>ac.abort();
@@ -1761,12 +1812,103 @@ function init(){
  }
  const warning=document.createElement('p');warning.className='notice';warning.textContent=plan?'Posiciones longitudinales estimadas sobre el eje IGR-RT por calibración entre hitos. Las parejas se agrupan en una estación en el mapa general. Consulta Implantación georreferenciada para ver sus posiciones transversales teóricas. No verifica visibilidad, obstáculos ni implantación real.': 'Ámbito completo no localizado: '+axisError+'. No se colocan señales sobre un eje incompleto. '+(axis?'Se muestra únicamente el tramo de obra.':'Extremos aproximados por interpolación recta entre hitos.');out.append(warning);
  mapBox.hidden=false;mapBox.open=true;
- if(returning&&plan&&persp){tab('persp');mode.value='real';switchDriver();persp.scrollIntoView({block:'start'});}
+ if(returning?.view&&plan&&persp){tab('persp');mode.value='real';switchDriver();persp.scrollIntoView({block:'start'});}
  else if(matchMedia('(max-width:850px)').matches)mapBox.scrollIntoView({block:'start',behavior:'smooth'});
  }catch(e){if(rev===revision)status.textContent=e.name==='AbortError'?'IGN: tiempo agotado o consulta cancelada.':'No se pudo localizar (IGN): '+e.message;}finally{clearTimeout(timer);if(rev===revision){btn.disabled=false;}}
  });
+ // Gestor local. No se guarda cartografía ni resultados de visibilidad: se reconstruyen al abrir.
+ const projectBox=document.createElement('details');projectBox.className='configGroup no-print';projectBox.open=false;
+ projectBox.innerHTML='<summary>Mis proyectos</summary><p class="hint">Guarda obras de cierre de carril derecho, sus parámetros, estaciones editadas y ajuste transversal. Los proyectos viven en este navegador; exporta copias JSON para conservarlos o trasladarlos a otro dispositivo.</p><p data-project-active class="hint" aria-live="polite"></p><label>Nombre de la obra<input data-project-name type="text" maxlength="100" placeholder="Ej. A-7 · Viator"></label><div class="buttons"><button type="button" data-project-save>Guardar como nuevo</button><button type="button" class="secondary" data-project-update>Guardar cambios</button></div><label>Proyectos guardados<select data-project-list></select></label><div class="buttons"><button type="button" data-project-open>Abrir y localizar</button><button type="button" class="secondary" data-project-copy>Duplicar</button><button type="button" class="secondary" data-project-delete>Eliminar</button></div><div class="buttons"><button type="button" class="secondary" data-project-export>Exportar JSON</button><button type="button" class="secondary" data-project-import>Importar JSON</button><button type="button" class="secondary" data-project-new>Nueva obra</button></div><input data-project-file type="file" accept=".json,application/json" hidden><p data-project-status class="hint" role="status" aria-live="polite"></p>';
+ form.before(projectBox);
+ const pn=projectBox.querySelector('[data-project-name]'),pl=projectBox.querySelector('[data-project-list]'),ps=projectBox.querySelector('[data-project-status]'),pa=projectBox.querySelector('[data-project-active]'),pf=projectBox.querySelector('[data-project-file]'),pu=projectBox.querySelector('[data-project-update]');
+ const projectButtons=['open','copy','delete','export'].map(k=>projectBox.querySelector('[data-project-'+k+']'));
+ const projectId=()=>window.crypto?.randomUUID?.()||'p-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+ const projectName=(fallback)=>{const n=pn.value.trim()||fallback;if(!n||n.length>100)throw Error('Indica un nombre de hasta 100 caracteres.');return n;};
+ const saved=()=>readProjects(localStorage);
+ const current=projects=>projects.find(p=>p.id===pl.value);
+ const dateLabel=t=>new Date(t).toLocaleDateString('es-ES');
+ function reloadProjects(selected){
+  try{
+   const projects=saved(),old=selected??pl.value;pl.replaceChildren();
+   const empty=document.createElement('option');empty.value='';empty.textContent=projects.length?'Seleccionar proyecto':'No hay proyectos guardados';pl.append(empty);
+   for(const p of projects.slice().sort((x,y)=>y.updated-x.updated)){
+    const o=document.createElement('option');o.value=p.id;o.textContent=p.name+' · '+p.state.values.road+' · '+dateLabel(p.updated);pl.append(o);
+   }
+   if(projects.some(p=>p.id===old))pl.value=old;
+   const loaded=projects.find(p=>p.id===activeProjectId);
+   if(!loaded)activeProjectId=null;
+   pa.textContent=loaded?'Obra abierta: '+loaded.name+' · guarda los cambios cuando termines.':'Obra sin vincular a un proyecto guardado.';
+   projectBox.querySelector('summary').textContent=loaded?'Mis proyectos · '+loaded.name:'Mis proyectos ('+projects.length+')';
+   pu.disabled=!loaded;
+   for(const b of projectButtons)b.disabled=!pl.value;
+  }catch(e){ps.textContent='Almacenamiento no disponible: '+e.message;pu.disabled=true;for(const b of projectButtons)b.disabled=true;}
+ }
+ const onProjectAction=(key,fn)=>projectBox.querySelector('[data-project-'+key+']').addEventListener('click',()=>{try{fn();}catch(e){ps.textContent='No se ha completado: '+e.message;}});
+ pl.addEventListener('change',()=>reloadProjects(pl.value));
+ function makeProject(name,state){
+  const now=Date.now();return {id:projectId(),name,created:now,updated:now,state:validateProjectState(state)};
+ }
+ onProjectAction('save',()=>{
+  const state=captureProject(),name=projectName(state.values.road+' · '+state.values.pk+' → '+state.values.geoEnd),projects=saved();
+  const p=makeProject(name,state);writeProjects(localStorage,[...projects,p]);activeProjectId=p.id;pn.value=p.name;reloadProjects(p.id);ps.textContent='Proyecto guardado en este dispositivo.';
+ });
+ onProjectAction('update',()=>{
+  const projects=saved(),p=projects.find(q=>q.id===activeProjectId);if(!p)throw Error('Abre o guarda una obra primero.');
+  const state=captureProject(),name=projectName(p.name),next={...p,name,updated:Date.now(),state};
+  writeProjects(localStorage,projects.map(q=>q.id===p.id?next:q));pn.value=name;reloadProjects(p.id);ps.textContent='Cambios guardados.';
+ });
+ onProjectAction('open',()=>{
+  const p=current(saved());if(!p)throw Error('Selecciona un proyecto.');
+  if(!window.confirm('Abrir «'+p.name+'» sustituirá la obra en pantalla. Guarda previamente los cambios que quieras conservar. ¿Continuar?'))return;
+  const state=validateProjectState(p.state),oldValues=formValues(),oldId=activeProjectId;let old=null;try{old=captureProject();}catch(_){}
+  clearStreetSession();resume=null;invalidate();
+  try{
+   restoreStreetSession(state,true);calibration=state.calibration;activeProjectId=p.id;pn.value=p.name;reloadProjects(p.id);
+   ps.textContent='Proyecto recuperado. Se recalcula la cartografía IGN; verifica de nuevo los ajustes sobre la ortofoto.';
+   resume=state;btn.click();
+  }catch(e){
+   invalidate();activeProjectId=oldId;
+   try{if(old){restoreStreetSession(old,true);calibration=old.calibration;}else{restoreFormValues(oldValues);sync();output.classList.add('hidden');M=null;}}catch(_){output.classList.add('hidden');M=null;}
+   reloadProjects();throw Error('No se pudo reconstruir el proyecto: '+e.message);
+  }
+ });
+ onProjectAction('copy',()=>{
+  const projects=saved(),p=current(projects);if(!p)throw Error('Selecciona un proyecto.');
+  const copy=makeProject((p.name.slice(0,92)+' (copia)').slice(0,100),p.state);writeProjects(localStorage,[...projects,copy]);reloadProjects(copy.id);ps.textContent='Copia creada. Ábrela para editarla por separado.';
+ });
+ onProjectAction('delete',()=>{
+  const projects=saved(),p=current(projects);if(!p)throw Error('Selecciona un proyecto.');
+  if(!window.confirm('¿Eliminar «'+p.name+'» de este dispositivo? No se puede deshacer.'))return;
+  writeProjects(localStorage,projects.filter(q=>q.id!==p.id));if(activeProjectId===p.id)activeProjectId=null;reloadProjects('');ps.textContent='Proyecto eliminado. No se altera la obra que está en pantalla.';
+ });
+ onProjectAction('export',()=>{
+  const p=current(saved());if(!p)throw Error('Selecciona un proyecto.');
+  const file={format:'SENALOBRA_PROJECT',version:1,name:p.name,state:p.state};
+  download('senalobra-proyecto-'+p.state.values.road+'-'+p.state.values.pk.replace('+','')+'.json',JSON.stringify(file,null,2),'application/json');
+  ps.textContent='Preparada la copia del proyecto guardado.';
+ });
+ onProjectAction('import',()=>pf.click());
+ pf.addEventListener('change',async()=>{
+  try{
+   const file=pf.files?.[0];if(!file)return;if(file.size>150000)throw Error('Archivo demasiado grande.');
+   const doc=JSON.parse(await file.text());
+   if(doc?.format!=='SENALOBRA_PROJECT'||doc.version!==1||typeof doc.name!=='string'||!doc.name.trim()||doc.name.length>100)throw Error('Selecciona un JSON exportado por el gestor de SEÑALOBRA.');
+   const p=makeProject(doc.name.trim(),doc.state),projects=saved();writeProjects(localStorage,[...projects,p]);reloadProjects(p.id);ps.textContent='Proyecto importado como copia. Pulsa Abrir y localizar para cargarlo.';
+  }catch(e){ps.textContent='No se pudo importar: '+e.message;}finally{pf.value='';}
+ });
+ onProjectAction('new',()=>{
+  if(!window.confirm('¿Iniciar una obra nueva? Guarda primero los cambios que quieras conservar.'))return;
+  activeProjectId=null;pn.value='';document.getElementById('reset').click();reloadProjects('');ps.textContent='Nueva obra sin vincular a un proyecto.';
+ });
+ form.addEventListener('reset',()=>{activeProjectId=null;pn.value='';reloadProjects('');});
+ window.addEventListener('storage',e=>{if(e.key===PROJECT_KEY)reloadProjects();});
+ reloadProjects();
  const stored=readStreetSession();
- if(stored){try{restoreStreetSession(stored);resume=stored;status.textContent='Sesión recuperada · reconstruyendo la localización…';btn.click();}catch(e){clearStreetSession();status.textContent='Datos recuperados de Street View · '+e.message;}}
+ if(stored){try{
+  restoreStreetSession(stored);calibration=validatedCalibration(stored.calibration,activeProposal());
+  if(typeof stored.projectId==='string'){try{activeProjectId=stored.projectId;const p=saved().find(q=>q.id===activeProjectId);if(p)pn.value=p.name;reloadProjects(activeProjectId);}catch(_){activeProjectId=null;}}
+  resume=stored;status.textContent='Sesión recuperada · reconstruyendo la localización…';btn.click();
+ }catch(e){clearStreetSession();status.textContent='Datos recuperados de Street View · '+e.message;}}
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
 })();
