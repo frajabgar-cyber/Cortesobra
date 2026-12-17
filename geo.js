@@ -1,4 +1,4 @@
-/* SEÑALOBRA 0.12.2: sentido automático en planos; perfil del terreno MDT05; PPKK y ámbito de señalización georreferenciado (experimental). */
+/* SEÑALOBRA 0.12.3: sentido automático en planos; perfil del terreno MDT05; PPKK y ámbito de señalización georreferenciado (experimental). */
 (function(){
 'use strict';
 const API='https://www.cartociudad.es/geocoder/api/geocoder/candidates';
@@ -1536,7 +1536,7 @@ function attachDriverView(slot,context,proposal,a,dir,model,parentSignal,saveStr
   const report=panel.querySelector('[data-export-status]');
   try{
    const raw=driverAxis(data.axis,a,dir,bounds[0],bounds[1]),recovery=curveChordRecovery(raw);
-   const payload={version:'0.12.2',road:proposal.road,pkOrigin:a,direction:dir,observerPK:Math.round(a+dir*station),observerStation:station,extent:bounds,reference:pointAtPK(data.axis,a),coordinates:'local east/north metres; s = nominal station from pkOrigin',rawAxis:raw,visualAxis:line.map(p=>({s:p.s,x:p.x,y:p.y,dx:p.dx,dy:p.dy})),recoveredIntervals:recovery.recoveredIntervals,protectedStraights:recovery.protectedStraights,suppressedTurns:recovery.suppressed,maximumSampledDeviation:line.deviation};
+   const payload={version:'0.12.3',road:proposal.road,pkOrigin:a,direction:dir,observerPK:Math.round(a+dir*station),observerStation:station,extent:bounds,reference:pointAtPK(data.axis,a),coordinates:'local east/north metres; s = nominal station from pkOrigin',rawAxis:raw,visualAxis:line.map(p=>({s:p.s,x:p.x,y:p.y,dx:p.dx,dy:p.dy})),recoveredIntervals:recovery.recoveredIntervals,protectedStraights:recovery.protectedStraights,suppressedTurns:recovery.suppressed,maximumSampledDeviation:line.deviation};
    const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob);
    const link=document.createElement('a');link.href=url;link.download='senalobra-eje-'+proposal.road+'-'+Math.round(a+dir*station)+'.json';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);
    report.textContent='Diagnóstico preparado. Incluye únicamente el eje cartográfico de este tramo, su reconstrucción y el PK del observador.';
@@ -1661,10 +1661,15 @@ function validateProjectState(state){
   if(!/^[a-zA-Z][a-zA-Z0-9_-]{0,80}$/.test(key)||!(typeof value==='boolean'||typeof value==='string'&&value.length<=1000&&!/[<>]/.test(value)))throw Error('Campo guardado no válido.');
   values[key]=value;
  }
- if(values.case!=='right'||typeof values.road!=='string'||!/^[A-Z0-9-]{1,20}$/.test(norm(values.road))||!/^\d{1,2}$/.test(values.geoProvince)||Number(values.geoProvince)<1||Number(values.geoProvince)>52)throw Error('El gestor admite por ahora cierre de carril derecho con carretera y provincia válidas.');
+ if(!['right','left'].includes(values.case)||typeof values.road!=='string'||!/^[A-Z0-9-]{1,20}$/.test(norm(values.road))||!/^\d{1,2}$/.test(values.geoProvince)||Number(values.geoProvince)<1||Number(values.geoProvince)>52)throw Error('El gestor admite cierres de carril derecho e izquierdo con carretera y provincia válidas.');
  const pair=pkPair(values.pk||'',values.geoEnd||''),p=JSON.parse(state.proposal);
  if(!p||p.road!==norm(values.road)||p.pk!==values.pk||p.dir!==pair.dir||p.len!==pair.len||!Number.isFinite(p.start)||!Number.isFinite(p.end)||p.start>0||p.end<pair.len||p.start < -20000||p.end>20000)throw Error('Localización o ámbito guardado incompatible.');
  if(!Array.isArray(state.rows)||state.rows.length<1||state.rows.length>100||!state.rows.every(v=>Number.isFinite(v)&&Math.abs(v)<=20000)||!Array.isArray(state.panels)||state.panels.length<2||state.panels.length>30||!state.panels.every(v=>Number.isFinite(v)&&Math.abs(v)<=20000))throw Error('Estaciones guardadas inválidas.');
+ if(values.case==='left'){
+  if(p.side!=='left'||!Array.isArray(p.items)||p.items.length!==state.rows.length+state.panels.length||!p.items.every((it,i)=>it&&it.s===(i<state.rows.length?state.rows[i]:state.panels[i-state.rows.length])))throw Error('Estaciones del proyecto izquierdo incompatibles.');
+  if(state.rows[0]!==p.start||state.rows.at(-1)!==p.end||state.rows.some((s,i)=>i&&s<state.rows[i-1])||state.panels.some((s,i)=>i&&s<=state.panels[i-1]))throw Error('Orden de estaciones guardadas inválido.');
+  const cal=validatedCalibration(state.calibration,p);if(cal.uniform!==0||cal.points.length)throw Error('El cierre izquierdo todavía no admite corrección transversal.');
+ }
  return {version:1,values,proposal:state.proposal,rows:state.rows.slice(),panels:state.panels.slice(),calibration:validatedCalibration(state.calibration,p)};
 }
 function readProjects(storage){
@@ -1730,6 +1735,67 @@ function leftSignalSequence(start,finish,va,decel){
  rows.sort((a,b)=>a.s-b.s);
  return {rows,firstGap,secondGap,firstRequired:required(va,100,true),secondRequired:required(100,80,false),repeatGap,start:rows[0].s,end:last};
 }
+
+// Edición del prediseño izquierdo: estaciones nominales, sin alterar la tipología ni el número.
+// Las restricciones conservan el orden y las hipótesis del cálculo; no acreditan normativa.
+function applyLeftStations(m,p,edit){
+ if(!edit)return {m,p};
+ const {rows,panels}=edit,eps=1e-6;
+ if(!Array.isArray(rows)||rows.length!==p.rows.length||!Array.isArray(panels)||panels.length!==m.panels.length||![...rows,...panels].every(Number.isFinite))throw Error('Número de estaciones incompatible.');
+ if(rows.some((s,i)=>Math.abs(s-p.rows[i].s)>200+eps))throw Error('Desplazamiento de señal superior a 200 m respecto al cálculo inicial.');
+ if(Math.abs(rows.at(-1)-p.end)>eps)throw Error('La estación de fin permanece fija.');
+ for(let i=1;i<rows.length;i++){
+  const gap=rows[i]-rows[i-1],original=p.rows[i].s-p.rows[i-1].s;
+  if(gap+eps<Math.min(50,original)||gap<0)throw Error('Las estaciones S'+i+' y S'+(i+1)+' se cruzan o reducen la separación de ensayo.');
+ }
+ const firstGap=rows[1]-rows[0],secondGap=rows[4]-rows[1];
+ if(firstGap+eps<p.firstRequired||secondGap+eps<p.secondRequired||rows[4]>m.start-100+eps)throw Error('El ajuste no conserva el cálculo de deceleración o el resguardo de ensayo de 100 m antes de la cuña.');
+ for(const idx of [3,4]){
+  const indexes=p.rows.map((r,i)=>i).filter(i=>p.rows[i].key===p.rows[idx].key&&p.rows[i].value===p.rows[idx].value);
+  const stations=[...indexes.map(i=>rows[i]),p.end];
+  if(stations.some((s,i)=>i&&s-stations[i-1]>p.repeatGap+eps))throw Error('El ajuste supera el intervalo de reiteración de ensayo.');
+ }
+ if(Math.abs(panels[0]-m.start)>eps||Math.abs(panels.at(-1)-m.end)>eps)throw Error('Los paneles extremos permanecen fijos.');
+ const nextPanels=panels.map((s,i)=>{
+  if(s<m.start-eps||s>m.end+eps||(i&&s-panels[i-1]<m.supportDepth-eps))throw Error('Panel fuera de la cuña o soportes solapados.');
+  const r=m.coneBase/2,x=m.edge(s-m.supportDepth/2-r)-(r+m.clearance+m.half),fit=x-m.half>=-m.inside-1e-8&&x+m.half<=2*m.w+m.outside+1e-8;
+  if(!fit&&Math.abs(s-m.panels[i].s)>eps)throw Error('El panel P'+(i+1)+' desplazado no cabe en la sección modelada.');
+  return {s,x,fit};
+ });
+ return {m:{...m,panels:nextPanels},p:{...p,start:rows[0],rows:p.rows.map((r,i)=>({...r,s:rows[i]})),firstGap,secondGap}};
+}
+function leftProjectProposal(m,p,road,pk,dir){
+ return {road,pk,dir,len:m.len,side:'left',start:p.start,end:p.end,
+  items:[...p.rows.map((r,i)=>({s:r.s,key:r.key,value:r.value??null,qty:r.qty,label:'S'+(i+1)})),...m.panels.map((q,i)=>({s:q.s,x:q.x,fit:q.fit,label:'P'+(i+1)}))]};
+}
+function attachLeftEditor(out,m,p,baseM,baseP,a,dir,apply,reset){
+ const box=document.createElement('details');box.className='configGroup no-print';
+ const title=document.createElement('summary');title.textContent='Editor de estaciones · cierre izquierdo';box.append(title);
+ const note=document.createElement('p');note.className='hint';note.textContent='Introduce desplazamientos en metros respecto a la posición actual: positivo en sentido de marcha, negativo hacia la aproximación. Se mantienen el número de elementos, los paneles extremos y la estación final. Los cambios recalculan el plano y la cartografía. No constituyen una validación técnica.';box.append(note);
+ const table=document.createElement('table');table.style.minWidth='400px';table.innerHTML='<thead><tr><th>Elemento</th><th>PK actual</th><th>Desplazar (m)</th></tr></thead>';const body=document.createElement('tbody');
+ const inputs=[];
+ const add=(name,s,locked)=>{
+  const tr=document.createElement('tr');for(const txt of [name,formatPK(Math.round(a+dir*s))]){const td=document.createElement('td');td.textContent=txt;tr.append(td);}
+  const td=document.createElement('td'),input=document.createElement('input');input.type='number';input.min='-200';input.max='200';input.step='1';input.value='0';input.disabled=locked;input.setAttribute('aria-label','Desplazar '+name+' en metros');input.style.minWidth='84px';td.append(input);tr.append(td);body.append(tr);inputs.push({input,s});
+ };
+ p.rows.forEach((r,i)=>add('S'+String(i+1).padStart(2,'0')+' · '+assets[r.key].code+(r.value?' '+r.value:''),r.s,i===p.rows.length-1));
+ m.panels.forEach((q,i)=>add('P'+String(i+1).padStart(2,'0')+' · '+m.panelCode,q.s,i===0||i===m.panels.length-1));
+ table.append(body);const wrap=document.createElement('div');wrap.style.overflowX='auto';wrap.append(table);box.append(wrap);
+ const buttons=document.createElement('div');buttons.className='buttons';const save=document.createElement('button');save.type='button';save.textContent='Aplicar desplazamientos';const restore=document.createElement('button');restore.type='button';restore.className='secondary';restore.textContent='Restablecer posiciones';buttons.append(save,restore);box.append(buttons);
+ const status=document.createElement('p');status.className='hint';status.setAttribute('role','status');box.append(status);
+ save.addEventListener('click',()=>{
+  try{
+   if(inputs.some(({input})=>!input.disabled&&(!input.value.trim()||!input.checkValidity())))throw Error('Introduce desplazamientos enteros entre −200 y 200 m.');
+   const values=inputs.map(({input,s})=>s+(input.disabled?0:Number(input.value)));
+   const edit={rows:values.slice(0,p.rows.length),panels:values.slice(p.rows.length)};
+   applyLeftStations(baseM,baseP,edit);
+   apply(edit);
+  }catch(e){status.textContent='No se aplica: '+e.message;}
+ });
+ restore.addEventListener('click',()=>{if(window.confirm('¿Volver a las estaciones calculadas inicialmente?'))reset();});
+ out.append(box);
+}
+
 function leftSignalSides(row,m,c,category){
  const width=dims(row.key,category)[0],envelope=Math.max(width,c.sw);
  return (row.qty===2?['interior','exterior']:['exterior']).map(side=>{
@@ -1842,7 +1908,7 @@ function init(){
  function resetDriver(){launchDriver=null;real.replaceChildren();mode.options[1].disabled=true;mode.options[1].textContent='Geometría real · localizar primero';mode.value='schematic';switchDriver();}
 
  const status=section.querySelector('#geoStatus'),out=mapBox.querySelector('#geoOutput'),btn=section.querySelector('#geoLocate'),province=section.querySelector('#geoProvince');
- const fields=['road','pk','direction'].map(id=>document.getElementById(id));let revision=0,controller,signature=null,calibration={uniform:0,points:[]},activeProjectId=null;
+ const fields=['road','pk','direction'].map(id=>document.getElementById(id));let revision=0,controller,signature=null,calibration={uniform:0,points:[]},activeProjectId=null,leftCurrent=null;
  // Borrador local para volver desde Street View. La cartografía se reconstruye con el motor habitual.
  const storageKey='senalobra:streetview:v1';
  let resume=null;
@@ -1856,6 +1922,10 @@ function init(){
   return values;
  }
  function captureProject(){
+  if(document.getElementById('case').value==='left'){
+   if(!leftCurrent||JSON.stringify(leftCurrent.values)!==JSON.stringify(formValues()))throw Error('Genera primero el prediseño izquierdo con los parámetros actuales.');
+   return validateProjectState(leftCurrent);
+  }
   const p=activeProposal();if(!p)throw Error('Genera primero una propuesta válida de cierre de carril derecho.');
   return validateProjectState({version:1,values:formValues(),proposal:JSON.stringify(p),rows:M.rows.map(r=>r.s),panels:M.panels.map(p=>p.s),calibration});
  }
@@ -1903,7 +1973,7 @@ function init(){
  const sync=()=>syncPKPair(initial,end,direction,length,pkHint,destination);
  for(const el of [initial,end]){el.addEventListener('input',sync);el.addEventListener('change',sync);el.addEventListener('blur',sync);}
  sync();
- function invalidate(message=''){resetDriver();revision++;if(controller)controller.abort();out.replaceChildren();mapBox.hidden=true;mapBox.querySelector('summary').textContent='Mapa real · ámbito de señalización';status.textContent=message;btn.disabled=false;signature=null;calibration={uniform:0,points:[]};}
+ function invalidate(message=''){leftCurrent=null;resetDriver();revision++;if(controller)controller.abort();out.replaceChildren();mapBox.hidden=true;mapBox.querySelector('summary').textContent='Mapa real · ámbito de señalización';status.textContent=message;btn.disabled=false;signature=null;calibration={uniform:0,points:[]};}
  // Los campos cartográficos no modifican por sí solos el modelo de señalización.
  section.addEventListener('input',e=>{e.stopPropagation();clearStreetSession();resume=null;invalidate();});
  section.addEventListener('change',e=>{e.stopPropagation();clearStreetSession();resume=null;invalidate();});
@@ -1922,7 +1992,7 @@ function init(){
  if(leftOption)leftOption.textContent='Autovía · 2+2 · carril izquierdo (prediseño)';
  const laneNav=document.getElementById('openRight');if(laneNav)laneNav.textContent='Autovía · cierres de carril';
  const leftSelected=()=>caseSelect.value==='left';
- async function generateLeft(locate,resumeView=null){
+ async function generateLeft(locate,resumeView=null,edit=null,expectedProposal=null){
   clearStreetSession();resume=null;invalidate();const rev=revision;
   showBlocked('CIERRE IZQUIERDO · prediseño de señalización experimental. No apto para implantación.');
   document.getElementById('nightRoute').classList.add('hidden');
@@ -1940,13 +2010,17 @@ function init(){
    if(v('panelHeight')<=dimTable[category].cone)throw Error('El borde inferior del panel no supera la altura del cono, según criterio geométrico adoptado.');
    const min=v('width')*v('speed')/1.6;
    if(v('taper')<min)throw Error('Transición inferior a la referencia de cálculo existente ('+Math.ceil(min)+' m). Revisar longitud adoptada.');
-   const m=lateralDraft({side:'left',w:v('width'),len,taper:v('taper'),buffer:v('buffer'),recovery:v('recovery'),inside:v('inside'),outside:v('outside'),spacing:v('spacing'),workSpacing:v('workSpacing'),coneBase:v('coneBase'),panelCount:sel('panelMode')==='manual'?v('panelCount'):v('taper')>150?4:3,panelWidth:dims(panelCode==='TB-1'?'tb1':'tb2',category)[0],supportWidth:v('supportWidth'),supportDepth:v('supportDepth'),clearance:v('panelClearance'),panelCode});
+   let m=lateralDraft({side:'left',w:v('width'),len,taper:v('taper'),buffer:v('buffer'),recovery:v('recovery'),inside:v('inside'),outside:v('outside'),spacing:v('spacing'),workSpacing:v('workSpacing'),coneBase:v('coneBase'),panelCount:sel('panelMode')==='manual'?v('panelCount'):v('taper')>150?4:3,panelWidth:dims(panelCode==='TB-1'?'tb1':'tb2',category)[0],supportWidth:v('supportWidth'),supportDepth:v('supportDepth'),clearance:v('panelClearance'),panelCode});
    if(v('existing')!==120||v('speed')!==80)throw Error('La secuencia de estudio de esta versión se limita a aproximación señalizada de 120 km/h y cierre a 80 km/h; otras secuencias requieren justificación.');
    const rawNorm={...normInputs(v('existing')),risk:sel('risk')};
    const signConfig={sw:v('signSupportW'),gapIn:v('signGapIn'),gapOut:v('signGapOut'),verge:v('signVerge')};
    if(v('signHeight')<1&&sel('signSupport')!=='tripod')throw Error('Altura inferior a 1 m: el modelo solo admite soporte tipo trípode con justificación.');
    if(Math.abs(v('signHeight')-1)>1e-8&&!sel('signReason').trim())throw Error('Justifica la altura de implantación distinta de 1 m.');
-   const p=leftSignalSequence(m.start,m.finish,rawNorm.va,rawNorm.decel);
+   let p=leftSignalSequence(m.start,m.finish,rawNorm.va,rawNorm.decel);
+   const baseM=m,baseP=p;
+   ({m,p}=applyLeftStations(m,p,edit));
+   const snapshot=JSON.stringify(leftProjectProposal(m,p,road,initial.value,dir));
+   if(expectedProposal!==null&&snapshot!==expectedProposal)throw Error('El cálculo guardado no coincide con esta versión; revisa el proyecto.');
    const badSigns=p.rows.some(row=>leftSignalSides(row,m,signConfig,category).some(q=>!q.fit));
    const bounds=[a+dir*p.start,a+dir*p.end];
    if(Math.min(...bounds)<0||Math.max(...bounds)>9999999)throw Error('Ámbito fuera del rango de PPKK.');
@@ -1955,8 +2029,11 @@ function init(){
    const title=document.createElement('h3');title.textContent=road+' · '+formatPK(a)+' → '+formatPK(b)+' · carril izquierdo';out.append(title);
    drawLateralDraft(out,m,a,dir);
    renderLeftSignals(out,m,p,a,dir,rawNorm,signConfig,category);
+   leftCurrent={version:1,values:formValues(),proposal:snapshot,rows:p.rows.map(r=>r.s),panels:m.panels.map(q=>q.s),calibration:{uniform:0,points:[]}};
+   attachLeftEditor(out,m,p,baseM,baseP,a,dir,next=>generateLeft(locate,null,next),()=>generateLeft(locate));
+   if(edit&&!expectedProposal)out.lastElementChild.open=true;
    status.textContent=m.panels.every(p=>p.fit)&&!badSigns?'Prediseño · revisión técnica pendiente.':'Prediseño · hay paneles o señales que no caben.';
-   if(!locate)return;
+   if(!locate)return true;
    if(!/^\d{1,2}$/.test(raw)||Number(raw)<1||Number(raw)>52)throw Error('Código INE inválido.');
    const low=Math.floor(Math.min(...bounds)/1000),high=Math.ceil(Math.max(...bounds)/1000),kms=Array.from({length:high-low+1},(_,i)=>low+i);
    if(kms.length>12)throw Error('Ámbito demasiado largo para la consulta automática.');
@@ -1990,20 +2067,21 @@ function init(){
    };
    const saveView=view=>{
     if(rev!==revision||c.signal.aborted||!leftSelected())return false;
-    try{localStorage.setItem(storageKey,JSON.stringify({version:1,kind:'left',values:formValues(),time:Date.now(),view}));return true;}catch(_){return false;}
+    try{localStorage.setItem(storageKey,JSON.stringify({...captureProject(),kind:'left',time:Date.now(),view,projectId:activeProjectId}));return true;}catch(_){return false;}
    };
    function launch(){if(launched||c.signal.aborted)return;launched=true;attachDriverView(slot,context,driver.proposal,a,dir,driver.model,c.signal,saveView,resumeView);}
    viewer.addEventListener('toggle',()=>{if(viewer.open)launch();});
    open.addEventListener('click',()=>{viewer.open=true;launch();viewer.scrollIntoView({block:'start',behavior:'smooth'});});
    if(resumeView){viewer.open=true;launch();viewer.scrollIntoView({block:'start'});}
    status.textContent='Prediseño localizado · '+(m.panels.some(p=>!p.fit)||badSigns?'Hay paneles o señales que no caben. ':'')+'Vista del conductor disponible. Revisar espacio, visibilidad y señalización completa.';
+   return true;
   }catch(e){if(rev===revision)status.textContent=(e.name==='AbortError'?'IGN: consulta cancelada o tiempo agotado.':e.message)+' · No apto para implantación.';}finally{clearTimeout(timer);if(rev===revision){btn.disabled=false;if(!resumeView&&matchMedia('(max-width:850px)').matches&&!mapBox.hidden)mapBox.scrollIntoView({block:'start',behavior:'smooth'});}}
  }
- form.addEventListener('submit',e=>{if(leftSelected()){e.preventDefault();e.stopImmediatePropagation();generateLeft(false);}},true);
+ form.addEventListener('submit',e=>{if(leftSelected()){e.preventDefault();e.stopImmediatePropagation();generateLeft(false,null,leftCurrent);}},true);
  caseSelect.addEventListener('change',()=>{if(leftSelected())showBlocked('Cierre izquierdo seleccionado · pulsa Generar propuesta o Generar y localizar.');});
 
  btn.addEventListener('click',async()=>{
- if(leftSelected()){await generateLeft(true);return;}
+ if(leftSelected()){const current=leftCurrent;await generateLeft(true,null,current);return;}
  const returning=resume;resume=null;if(!returning)clearStreetSession();
  const priorCal=signature!==null&&signature===JSON.stringify(activeProposal())?calibration:null;
  invalidate();const rev=revision;btn.disabled=true;const c=new AbortController();controller=c;const timer=setTimeout(()=>c.abort(),75000);
@@ -2080,7 +2158,7 @@ function init(){
  });
  // Gestor local. No se guarda cartografía ni resultados de visibilidad: se reconstruyen al abrir.
  const projectBox=document.createElement('details');projectBox.className='configGroup no-print';projectBox.open=false;
- projectBox.innerHTML='<summary>Mis proyectos</summary><p class="hint">Guarda obras de cierre de carril derecho, sus parámetros, estaciones editadas y ajuste transversal. Los proyectos viven en este navegador; exporta copias JSON para conservarlos o trasladarlos a otro dispositivo.</p><p data-project-active class="hint" aria-live="polite"></p><label>Nombre de la obra<input data-project-name type="text" maxlength="100" placeholder="Ej. A-7 · Viator"></label><div class="buttons"><button type="button" data-project-save>Guardar como nuevo</button><button type="button" class="secondary" data-project-update>Guardar cambios</button></div><label>Proyectos guardados<select data-project-list></select></label><div class="buttons"><button type="button" data-project-open>Abrir y localizar</button><button type="button" class="secondary" data-project-copy>Duplicar</button><button type="button" class="secondary" data-project-delete>Eliminar</button></div><div class="buttons"><button type="button" class="secondary" data-project-export>Exportar JSON</button><button type="button" class="secondary" data-project-import>Importar JSON</button><button type="button" class="secondary" data-project-new>Nueva obra</button></div><input data-project-file type="file" accept=".json,application/json" hidden><p data-project-status class="hint" role="status" aria-live="polite"></p>';
+ projectBox.innerHTML='<summary>Mis proyectos</summary><p class="hint">Guarda cierres derechos e izquierdos, parámetros y estaciones editadas. El ajuste transversal cartográfico se conserva en el cierre derecho. Los proyectos viven en este navegador; exporta copias JSON para conservarlos o trasladarlos a otro dispositivo.</p><p data-project-active class="hint" aria-live="polite"></p><label>Nombre de la obra<input data-project-name type="text" maxlength="100" placeholder="Ej. A-7 · Viator"></label><div class="buttons"><button type="button" data-project-save>Guardar como nuevo</button><button type="button" class="secondary" data-project-update>Guardar cambios</button></div><label>Proyectos guardados<select data-project-list></select></label><div class="buttons"><button type="button" data-project-open>Abrir y localizar</button><button type="button" class="secondary" data-project-copy>Duplicar</button><button type="button" class="secondary" data-project-delete>Eliminar</button></div><div class="buttons"><button type="button" class="secondary" data-project-export>Exportar JSON</button><button type="button" class="secondary" data-project-import>Importar JSON</button><button type="button" class="secondary" data-project-new>Nueva obra</button></div><input data-project-file type="file" accept=".json,application/json" hidden><p data-project-status class="hint" role="status" aria-live="polite"></p>';
  form.before(projectBox);
  const pn=projectBox.querySelector('[data-project-name]'),pl=projectBox.querySelector('[data-project-list]'),ps=projectBox.querySelector('[data-project-status]'),pa=projectBox.querySelector('[data-project-active]'),pf=projectBox.querySelector('[data-project-file]'),pu=projectBox.querySelector('[data-project-update]');
  const projectButtons=['open','copy','delete','export'].map(k=>projectBox.querySelector('[data-project-'+k+']'));
@@ -2094,7 +2172,7 @@ function init(){
    const projects=saved(),old=selected??pl.value;pl.replaceChildren();
    const empty=document.createElement('option');empty.value='';empty.textContent=projects.length?'Seleccionar proyecto':'No hay proyectos guardados';pl.append(empty);
    for(const p of projects.slice().sort((x,y)=>y.updated-x.updated)){
-    const o=document.createElement('option');o.value=p.id;o.textContent=p.name+' · '+p.state.values.road+' · '+dateLabel(p.updated);pl.append(o);
+    const o=document.createElement('option');o.value=p.id;o.textContent=p.name+' · '+p.state.values.road+' · '+(p.state.values.case==='left'?'Izq.':'Der.')+' · '+dateLabel(p.updated);pl.append(o);
    }
    if(projects.some(p=>p.id===old))pl.value=old;
    const loaded=projects.find(p=>p.id===activeProjectId);
@@ -2105,7 +2183,7 @@ function init(){
    for(const b of projectButtons)b.disabled=!pl.value;
   }catch(e){ps.textContent='Almacenamiento no disponible: '+e.message;pu.disabled=true;for(const b of projectButtons)b.disabled=true;}
  }
- const onProjectAction=(key,fn)=>projectBox.querySelector('[data-project-'+key+']').addEventListener('click',()=>{try{fn();}catch(e){ps.textContent='No se ha completado: '+e.message;}});
+ const onProjectAction=(key,fn)=>projectBox.querySelector('[data-project-'+key+']').addEventListener('click',async()=>{try{await fn();}catch(e){ps.textContent='No se ha completado: '+e.message;}});
  pl.addEventListener('change',()=>reloadProjects(pl.value));
  function makeProject(name,state){
   const now=Date.now();return {id:projectId(),name,created:now,updated:now,state:validateProjectState(state)};
@@ -2116,21 +2194,31 @@ function init(){
  });
  onProjectAction('update',()=>{
   const projects=saved(),p=projects.find(q=>q.id===activeProjectId);if(!p)throw Error('Abre o guarda una obra primero.');
-  const state=captureProject(),name=projectName(p.name),next={...p,name,updated:Date.now(),state};
+  const state=captureProject();if(state.values.case!==p.state.values.case)throw Error('La tipología ha cambiado. Guarda como nuevo proyecto para no sustituir el original.');
+  const name=projectName(p.name),next={...p,name,updated:Date.now(),state};
   writeProjects(localStorage,projects.map(q=>q.id===p.id?next:q));pn.value=name;reloadProjects(p.id);ps.textContent='Cambios guardados.';
  });
- onProjectAction('open',()=>{
+ onProjectAction('open',async()=>{
   const p=current(saved());if(!p)throw Error('Selecciona un proyecto.');
   if(!window.confirm('Abrir «'+p.name+'» sustituirá la obra en pantalla. Guarda previamente los cambios que quieras conservar. ¿Continuar?'))return;
   const state=validateProjectState(p.state),oldValues=formValues(),oldId=activeProjectId;let old=null;try{old=captureProject();}catch(_){}
   clearStreetSession();resume=null;invalidate();
   try{
-   restoreStreetSession(state,true);calibration=state.calibration;activeProjectId=p.id;pn.value=p.name;reloadProjects(p.id);
-   ps.textContent='Proyecto recuperado. Se recalcula la cartografía IGN; verifica de nuevo los ajustes sobre la ortofoto.';
-   resume=state;btn.click();
+   if(state.values.case==='left'){
+    restoreFormValues(state.values);first.open=true;sync();
+    const actual=formValues();if(Object.keys(actual).some(k=>actual[k]!==state.values[k]))throw Error('Parámetros guardados incompatibles.');
+    if(!await generateLeft(false,null,state,state.proposal))throw Error('Prediseño izquierdo incompatible.');
+    activeProjectId=p.id;pn.value=p.name;reloadProjects(p.id);
+    ps.textContent='Prediseño izquierdo recuperado · reconstruyendo cartografía IGN.';
+    generateLeft(true,null,state,state.proposal);
+   }else{
+    restoreStreetSession(state,true);calibration=state.calibration;activeProjectId=p.id;pn.value=p.name;reloadProjects(p.id);
+    ps.textContent='Proyecto recuperado. Se recalcula la cartografía IGN; verifica de nuevo los ajustes sobre la ortofoto.';
+    resume=state;btn.click();
+   }
   }catch(e){
    invalidate();activeProjectId=oldId;
-   try{if(old){restoreStreetSession(old,true);calibration=old.calibration;}else{restoreFormValues(oldValues);sync();output.classList.add('hidden');M=null;}}catch(_){output.classList.add('hidden');M=null;}
+   try{if(old?.values.case==='left'){restoreFormValues(old.values);await generateLeft(false,null,old,old.proposal);}else if(old){restoreStreetSession(old,true);calibration=old.calibration;}else{restoreFormValues(oldValues);sync();output.classList.add('hidden');M=null;}}catch(_){output.classList.add('hidden');M=null;}
    reloadProjects();throw Error('No se pudo reconstruir el proyecto: '+e.message);
   }
  });
@@ -2167,7 +2255,12 @@ function init(){
  reloadProjects();
  const stored=readStreetSession();
  if(stored){try{
-  if(stored.kind==='left'){restoreFormValues(stored.values);first.open=true;sync();if(!leftSelected())throw Error('No se pudo recuperar el cierre izquierdo.');generateLeft(true,stored.view);return;}
+  if(stored.kind==='left'){
+   restoreFormValues(stored.values);first.open=true;sync();if(!leftSelected())throw Error('No se pudo recuperar el cierre izquierdo.');
+   if(typeof stored.projectId==='string'){try{const p=saved().find(q=>q.id===stored.projectId);if(p&&p.state.values.case==='left'){activeProjectId=p.id;pn.value=p.name;reloadProjects(p.id);}}catch(_){}}
+   const state=typeof stored.proposal==='string'?validateProjectState(stored):null;
+   generateLeft(true,stored.view,state,state?.proposal??null);return;
+  }
   restoreStreetSession(stored);calibration=validatedCalibration(stored.calibration,activeProposal());
   if(typeof stored.projectId==='string'){try{activeProjectId=stored.projectId;const p=saved().find(q=>q.id===activeProjectId);if(p)pn.value=p.name;reloadProjects(activeProjectId);}catch(_){activeProjectId=null;}}
   resume=stored;status.textContent='Sesión recuperada · reconstruyendo la localización…';btn.click();
