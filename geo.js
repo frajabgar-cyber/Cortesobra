@@ -1,4 +1,4 @@
-/* SEÑALOBRA 0.9.8: sentido automático en planos; perfil del terreno MDT05; PPKK y ámbito de señalización georreferenciado (experimental). */
+/* SEÑALOBRA 0.9.9: sentido automático en planos; perfil del terreno MDT05; PPKK y ámbito de señalización georreferenciado (experimental). */
 (function(){
 'use strict';
 const API='https://www.cartociudad.es/geocoder/api/geocoder/candidates';
@@ -559,6 +559,124 @@ function attachTerrain(out,axis,proposal,a,dir,parentSignal,context){
  }
  retry.addEventListener('click',obtain);panel.addEventListener('toggle',()=>{if(panel.open)obtain();});out.append(panel);
 }
+// Perspectiva plana: planta IGR-RT, sección del modelo y cotas horizontales.
+function driverAxis(axis,a,dir,start,end){
+ const ref=pointAtPK(axis,a),r=Math.PI/180,k=6371000*r,c=Math.cos(ref.lat*r);
+ const xy=p=>({x:(p.lon-ref.lon)*k*c,y:(p.lat-ref.lat)*k});
+ const lo=Math.min(a+dir*start,a+dir*end),hi=Math.max(a+dir*start,a+dir*end),points=[];
+ for(const q of axis.pieces){
+  const km=q.km*1000,l=Math.max(lo,km),h=Math.min(hi,km+1000);if(h<=l)continue;
+  const ss=along(q.full),L=ss.at(-1),d0=L*(l-km)/1000,d1=L*(h-km)/1000;
+  const ds=[d0,...ss.filter(d=>d>d0&&d<d1),d1];
+  for(const d of ds)points.push({s:(km+1000*d/L-a)*dir,...xy(at(q.full,ss,d))});
+ }
+ points.sort((p,q)=>p.s-q.s);
+ const line=points.filter((p,i)=>!i||p.s-points[i-1].s>1e-6);
+ if(line.length<2||Math.abs(line[0].s-start)>1e-4||Math.abs(line.at(-1).s-end)>1e-4)throw Error('Eje de perspectiva incompleto.');
+ return line;
+}
+function driverAt(line,s){
+ if(s<=line[0].s)return line[0];if(s>=line.at(-1).s)return line.at(-1);
+ let lo=0,hi=line.length-1;while(hi-lo>1){const m=(lo+hi)>>1;if(line[m].s<=s)lo=m;else hi=m;}
+ const a=line[lo],b=line[hi],t=(s-a.s)/(b.s-a.s);
+ return {x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,s};
+}
+function driverFrame(line,s){
+ const p=driverAt(line,s),a=driverAt(line,s-5),b=driverAt(line,s+5),dx=b.x-a.x,dy=b.y-a.y,L=Math.hypot(dx,dy);
+ if(L<.01)throw Error('Tangente no definida.');
+ return {...p,tx:dx/L,ty:dy/L,rx:dy/L,ry:-dx/L};
+}
+function driverProjector(line,s,lateral,eye,f,W,H,axisX){
+ const c=driverFrame(line,s),cx=c.x+(lateral-axisX)*c.rx,cy=c.y+(lateral-axisX)*c.ry;
+ const camera=(p,a,z=0)=>{const dx=p.x+(a-axisX)*p.rx-cx,dy=p.y+(a-axisX)*p.ry-cy;return {u:dx*c.rx+dy*c.ry,d:dx*c.tx+dy*c.ty,v:eye-z};};
+ const screen=p=>[W/2+p.u*f/p.d,H*.43+p.v*f/p.d,f/p.d];
+ const frame=(s,a,z=0)=>camera(driverFrame(line,s),a,z);
+ return {frame,screen,camera};
+}
+// Recorte de polígonos contra el plano cercano: impide saltos al pasar curvas.
+function driverClip(poly,near=1.5){
+ const out=[];for(let i=0;i<poly.length;i++){
+  const p=poly[i],q=poly[(i+1)%poly.length],inside=p.d>=near,next=q.d>=near;
+  if(inside)out.push(p);
+  if(inside!==next){const t=(near-p.d)/(q.d-p.d);out.push({u:p.u+(q.u-p.u)*t,d:near,v:p.v+(q.v-p.v)*t});}
+ }return out;
+}
+function driverMesh(line,start,end){
+ const ss=[start,end,...line.filter(p=>p.s>start&&p.s<end).map(p=>p.s)];
+ for(let s=start+4;s<end;s+=4)ss.push(s);
+ return [...new Set(ss)].sort((a,b)=>a-b);
+}
+function attachDriverView(slot,context,proposal,a,dir,model,parentSignal){
+ const panel=document.createElement('div');
+ panel.innerHTML='<p class="notice">Planta real IGN IGR-RT · rasante horizontal y sección transversal del proyecto. No se recrean la calzada opuesta, las barreras, el terreno, los obstáculos ni la visibilidad efectiva. El eje cartográfico se toma como centro de la calzada afectada.</p><div role="status" aria-live="polite" class="hint">Preparando el eje…</div><div hidden><div class="view"><canvas width="960" height="540" style="display:block;width:100%;height:auto" role="img" aria-label="Perspectiva del conductor sobre las curvas de la carretera"></canvas></div><p class="muted" data-position style="margin:6px 0"></p><div class="nextSign" data-next></div><label>Posición del observador<input type="range" step="1"></label><div class="buttons jump"><button type="button" class="secondary" data-jump="0">Aproximación</button><button type="button" class="secondary" data-jump="1">Cierre</button><button type="button" class="secondary" data-jump="2">Obra</button><button type="button" class="secondary" data-jump="3">Salida</button></div><div class="two"><div><label>Carril inicial<select><option value="left">Izquierdo</option><option value="right">Derecho · cambio ilustrativo</option></select></label></div><div><label>Altura de ojos<select><option value="1.2">1,20 m</option><option value="1.6" selected>1,60 m</option><option value="2.5">2,50 m</option></select></label></div><div><label>Campo visual<select><option value="55">55°</option><option value="74" selected>74°</option><option value="90">90°</option></select></label></div><div><label>Posición de cámara (m)<input type="number" step="1"></label></div></div><p class="hint">Estaciones nominales relativas al inicio de obra. Las señales, paneles, conos y marcas utilizan la sección y dimensiones del esquema. La perspectiva es ilustrativa, sin comprobación de ocultaciones.</p></div>';
+ const status=panel.querySelector('[role=status]'),controls=status.nextElementSibling,canvas=panel.querySelector('canvas'),ctx=canvas.getContext('2d'),slider=panel.querySelector('input[type=range]'),position=panel.querySelector('input[type=number]'),[lane,eye,fov]=panel.querySelectorAll('select');
+ slot.replaceChildren(panel);
+ let line,min,max,ready=false,scheduled=false,objects=[],bounds,g;
+ const W=canvas.width,H=canvas.height,images=new Map();
+ function request(){if(scheduled||!ready||parentSignal.aborted||!panel.isConnected)return;scheduled=true;requestAnimationFrame(()=>{scheduled=false;if(!parentSignal.aborted&&panel.isConnected){try{draw();}catch(e){status.textContent='No se pudo dibujar la perspectiva: '+e.message;}}});}
+ function sprite(key,value){
+  const id=key+':'+(value??'');if(!images.has(id)){const image=new Image();images.set(id,image);image.onload=request;image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(graphic(key,value));}return images.get(id);
+ }
+ const put=(s)=>{if(s===''||!Number.isFinite(Number(s))){position.value=slider.value;return;}const v=Math.max(min,Math.min(max,Math.round(Number(s))));slider.value=position.value=String(v);request();};
+ slider.addEventListener('input',()=>put(slider.value));position.addEventListener('change',()=>put(position.value));
+ [lane,eye,fov].forEach(e=>e.addEventListener('change',request));
+ panel.querySelectorAll('[data-jump]').forEach(btn=>btn.addEventListener('click',()=>put([min,model.start-65,-45,model.len+model.recovery][Number(btn.dataset.jump)])));
+ function draw(){
+  const m=model,s=Number(slider.value),t=Math.max(0,Math.min(1,(s-m.start)/m.taper)),cameraX=m.w/2+(lane.value==='right'?m.w*(1-t*t*(3-2*t)):0);
+  const f=W/(2*Math.tan(Number(fov.value)*Math.PI/360)),proj=driverProjector(line,s,cameraX,Number(eye.value),f,W,H,m.w),start=Math.max(bounds[0],s-10),end=Math.min(bounds[1],s+850);
+  const mesh=driverMesh(line,start,end),poly=(pts,color)=>{const clipped=driverClip(pts);if(clipped.length<3)return;ctx.beginPath();clipped.forEach((p,i)=>{const q=proj.screen(p);i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]);});ctx.closePath();ctx.fillStyle=color;ctx.fill();};
+  const face=(a,b,l,r,color,z=0)=>poly([proj.frame(a,l,z),proj.frame(b,l,z),proj.frame(b,r,z),proj.frame(a,r,z)],color);
+  const segment=(a,x,z,b,y,h,color,width)=>{const pts=[proj.frame(a,x,z),proj.frame(b,y,h)];const clipped=driverClip(pts);if(clipped.length<2)return;const p=proj.screen(clipped[0]),q=proj.screen(clipped[1]);ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(q[0],q[1]);ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();};
+  const sky=ctx.createLinearGradient(0,0,0,H*.43);sky.addColorStop(0,'#83afd0');sky.addColorStop(1,'#e1e9ed');ctx.fillStyle=sky;ctx.fillRect(0,0,W,H*.43);ctx.fillStyle='#b9b19a';ctx.fillRect(0,H*.43,W,H);
+  // Suelo plano; solo la calzada localizada, sin inventar el trazado de la opuesta.
+  for(let i=mesh.length-1;i>0;i--){
+   const a=mesh[i-1],b=mesh[i];if(b-a<1e-6)continue;
+   face(a,b,-g.i,2*m.w+g.o,'#74787b');face(a,b,0,2*m.w,'#50585d');
+   if(a<m.len&&b>0)face(Math.max(0,a),Math.min(m.len,b),m.w,2*m.w,'#68665f');
+  }
+  for(const x of [0,2*m.w])for(let i=1;i<mesh.length;i++)face(mesh[i-1],mesh[i],x-.065,x+.065,'#f2f1e9');
+  for(let a=Math.floor(start/18)*18;a<end;a+=18){
+   const b=Math.min(end,a+10),l=Math.max(start,a);if(b<=l)continue;
+   if(m.workMark==='none')face(l,b,m.w-.06,m.w+.06,'#f2f1e9');
+   else{if(l<m.start)face(l,Math.min(b,m.start),m.w-.06,m.w+.06,'#f2f1e9');if(b>m.len+m.recovery)face(Math.max(l,m.len+m.recovery),b,m.w-.06,m.w+.06,'#f2f1e9');}
+  }
+  for(const q of workMarkSegments(m)){
+   const a=Math.max(start,q.a),b=Math.min(end,q.b);if(b<=a)continue;const at=s=>q.x0+(q.x1-q.x0)*(s-q.a)/(q.b-q.a),ss=driverMesh(line,a,b),d=m.workMarkWidth/2;
+   for(let i=1;i<ss.length;i++){const x=ss[i-1],y=ss[i];poly([proj.frame(x,at(x)-d),proj.frame(y,at(y)-d),proj.frame(y,at(y)+d),proj.frame(x,at(x)+d)],markingColor(m));}
+  }
+  const visible=objects.filter(o=>o.s>=start&&o.s<=end).map(o=>({o,p:proj.frame(o.s,o.x)})).filter(({p})=>p.d>1.5).sort((a,b)=>b.p.d-a.p.d);
+  for(const {o,p} of visible){
+   const mid=proj.screen(proj.frame(o.s,o.x,o.base+o.h/2)),scale=mid[2];
+   if(mid[0]<-W||mid[0]>W*2)continue;
+   if(o.base>0){for(const x of o.k==='panel'?[o.x-o.w*.33,o.x+o.w*.33]:[o.x])segment(o.s,x,0,o.s,x,o.base+o.h*.6,'#858d90',Math.max(.7,scale*.04));}
+   const im=sprite(o.key,o.value);if(im.complete&&im.naturalWidth)ctx.drawImage(im,mid[0]-o.w*scale/2,mid[1]-o.h*scale/2,o.w*scale,o.h*scale);
+  }
+  ctx.fillStyle='#142c42';ctx.fillRect(0,0,W,36);ctx.fillStyle='white';ctx.font='bold 14px system-ui';ctx.textAlign='left';ctx.fillText('PLANTA REAL · RASANTE HORIZONTAL · ENSAYO',12,23);
+  ctx.textAlign='right';ctx.fillText(proposal.road+' · '+formatPK(Math.round(a+dir*s)),W-12,23);
+  const phase=s<m.start?'Aproximación':s<m.end?'Transición':s<0?'Resguardo':s<m.len?'Obra':s<m.len+m.recovery?'Recuperación':'Salida';
+  panel.querySelector('[data-position]').textContent=phase+' · PK '+formatPK(Math.round(a+dir*s))+' · Estación '+s+' m';
+  const next=proposal.items.find(x=>x.label.startsWith('S')&&x.s>=s);panel.querySelector('[data-next]').textContent=next?'Próxima señal: '+next.name+' · '+Math.round(next.s-s)+' m nominales (no distancia de percepción)':'No quedan señales verticales por delante.';
+ }
+ (async()=>{
+  try{
+   if(!ctx)throw Error('Canvas no disponible en este navegador.');
+   const data=await context();if(parentSignal.aborted||!panel.isConnected)return;
+   const edge=dir===1?(data.axis.pieces.at(-1).km+1)*1000:data.axis.pieces[0].km*1000;
+   const start=Math.max(data.proposal.start,proposal.start-250),end=Math.min(proposal.end+100,(edge-a)*dir);
+   line=driverAxis(data.axis,a,dir,start,end);bounds=[start,end];
+   min=Math.ceil(start);max=Math.floor(end-3);if(max<=min)throw Error('Eje demasiado corto.');
+   slider.min=position.min=String(min);slider.max=position.max=String(max);
+   g=roadGeometry(model);
+   objects=allSigns(model).map(q=>({s:q.s,x:q.x,key:q.r.key,value:q.r.value,w:q.width,h:q.height,base:model.signConfig.height,k:'sign'}));
+   const ps=panelSpec(model);for(const q of model.panels)objects.push({s:q.s,x:q.x,key:ps.key,w:ps.width,h:ps.height,base:model.panelHeight,k:'panel'});
+   for(const q of allCones(model))objects.push({s:q.s,x:q.x,key:'cone',w:model.coneBase,h:dimTable[model.category].cone,base:0,k:'cone'});
+   if(model.longType!=='pending')for(const q of model.longs){const [w,h]=dims(model.longType,model.category);objects.push({s:q.s,x:q.x,key:model.longType,w,h,base:0,k:'baliza'});}
+   status.textContent='Eje disponible: PK '+formatPK(Math.round(a+dir*start))+' → '+formatPK(Math.round(a+dir*end))+'. '+data.warning;
+   ready=true;controls.hidden=false;put(Math.max(min,Math.ceil(proposal.start-150)));
+  }catch(e){if(!parentSignal.aborted&&panel.isConnected)status.textContent='Vista geométrica no disponible: '+e.message;}
+ })();
+}
+
 function init(){
  const form=document.querySelector('#rightMain .config form');if(!form||document.getElementById('geoSection'))return;
  const first=form.querySelector('details');
@@ -584,13 +702,23 @@ function init(){
  first.append(section);
  const mapBox=document.createElement('details');mapBox.className='configGroup no-print';mapBox.hidden=true;mapBox.style.cssText='margin:10px 0';mapBox.innerHTML='<summary>Mapa real · ámbito de señalización</summary><div id="geoOutput"></div>';
  const output=document.getElementById('output');output.before(mapBox);
+ const persp=document.getElementById('persp');
+ const modeBox=document.createElement('div');modeBox.className='two no-print';modeBox.style.marginBottom='8px';
+ modeBox.innerHTML='<div><label>Tipo de vista del conductor<select><option value="schematic">Esquemática</option><option value="real" disabled>Geometría real · localizar primero</option></select></label></div>';
+ const mode=modeBox.querySelector('select'),schematic=document.createElement('div'),real=document.createElement('div');real.hidden=true;
+ if(persp){schematic.append(...persp.childNodes);persp.append(modeBox,schematic,real);}
+ let launchDriver=null;
+ function switchDriver(){const on=mode.value==='real'&&!!launchDriver;schematic.hidden=on;real.hidden=!on;if(on){stop();launchDriver();}}
+ mode.addEventListener('change',switchDriver);
+ function resetDriver(){launchDriver=null;real.replaceChildren();mode.options[1].disabled=true;mode.options[1].textContent='Geometría real · localizar primero';mode.value='schematic';switchDriver();}
+
  const status=section.querySelector('#geoStatus'),out=mapBox.querySelector('#geoOutput'),btn=section.querySelector('#geoLocate'),province=section.querySelector('#geoProvince');
  const fields=['road','pk','direction'].map(id=>document.getElementById(id));let revision=0,controller,signature=null;
  document.querySelectorAll('input').forEach(el=>{if(el===end||el===fields[1]||/^(?:sh|shoulder)?pk(?:start|end|initial|final)?$/i.test(el.id)||el.pattern==='[0-9]{1,4}\\+[0-9]{3}')attachPKMask(el);});
  const sync=()=>syncPKPair(initial,end,direction,length,pkHint,destination);
  for(const el of [initial,end]){el.addEventListener('input',sync);el.addEventListener('change',sync);el.addEventListener('blur',sync);}
  sync();
- function invalidate(message=''){revision++;if(controller)controller.abort();out.replaceChildren();mapBox.hidden=true;status.textContent=message;btn.disabled=false;signature=null;}
+ function invalidate(message=''){resetDriver();revision++;if(controller)controller.abort();out.replaceChildren();mapBox.hidden=true;status.textContent=message;btn.disabled=false;signature=null;}
  // Los campos cartográficos no modifican por sí solos el modelo de señalización.
  section.addEventListener('input',e=>{e.stopPropagation();invalidate();});
  section.addEventListener('change',e=>{e.stopPropagation();invalidate();});
@@ -657,6 +785,14 @@ function init(){
   attachHorizontal(out,context,proposal,a,dir,c.signal);
   attachTerrain(out,axis,proposal,a,dir,c.signal,context);
   attachAdjustment(out,context,proposal,a,dir,c.signal);
+  if(persp){
+   const model=M;let started=false;
+   launchDriver=()=>{if(started)return;started=true;attachDriverView(real,context,proposal,a,dir,model,c.signal);};
+   mode.options[1].disabled=false;mode.options[1].textContent='Geometría real · experimental';
+   const open=document.createElement('button');open.type='button';open.className='secondary';open.textContent='Abrir vista del conductor · geometría real';open.style.cssText='width:100%;margin:8px 0;min-height:44px';
+   open.addEventListener('click',()=>{tab('persp');mode.value='real';switchDriver();persp.scrollIntoView({block:'start',behavior:'smooth'});});out.prepend(open);
+  }
+
  }
  const warning=document.createElement('p');warning.className='notice';warning.textContent=plan?'Posiciones longitudinales estimadas sobre el eje IGR-RT por calibración entre hitos. Las parejas de señales se agrupan en una estación; no se ubican todavía en su margen ni carril. No verifica visibilidad, obstáculos ni implantación.': 'Ámbito completo no localizado: '+axisError+'. No se colocan señales sobre un eje incompleto. '+(axis?'Se muestra únicamente el tramo de obra.':'Extremos aproximados por interpolación recta entre hitos.');out.append(warning);
  mapBox.hidden=false;mapBox.open=true;
