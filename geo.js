@@ -1,4 +1,4 @@
-/* SEÑALOBRA 0.10.4: sentido automático en planos; perfil del terreno MDT05; PPKK y ámbito de señalización georreferenciado (experimental). */
+/* SEÑALOBRA 0.10.5: sentido automático en planos; perfil del terreno MDT05; PPKK y ámbito de señalización georreferenciado (experimental). */
 (function(){
 'use strict';
 const API='https://www.cartociudad.es/geocoder/api/geocoder/candidates';
@@ -1004,28 +1004,63 @@ function sightPlateAt(mesh,line,profile,model,o,s,right,eye){
 }
 function sightPlateRange(mesh,line,profile,travel,model,o,right,eye,D){
  const end=travel.at(-1).s,start=travel[0].s;
- if(o.s<start||o.s>end)return {at:{state:'unknown'},continuous:0,first:{state:'unknown',d:10}};
+ if(o.s<start||o.s>end)return {at:{state:'unknown'},continuous:0,first:{state:'unknown',d:10},problem:false,incomplete:true};
  const target=travelInterpolate(travel,o.s,'s','d'),ds=[...Array.from({length:Math.floor(D/10)},(_,i)=>(i+1)*10),D].filter((d,i,a)=>i===0||d!==a[i-1]);
- let continuous=0,first=null,at=null;
+ let continuous=0,first=null,at=null,problem=false,incomplete=false;
  for(const d of ds){
   const v=target-d<travel[0].d-1e-6?{state:'unknown'}:sightPlateAt(mesh,line,profile,model,o,travelInterpolate(travel,target-d,'d','s'),right,eye);
+  if(v.state==='unknown'||v.unknown)incomplete=true;
+  if(['blocked','partial','back'].includes(v.state))problem=true;
   if(!first){if(v.state==='clear')continuous=d;else first={...v,d};}
   at=v;
  }
- return {at,continuous,first};
+ return {at,continuous,first,problem,incomplete};
+}
+
+// Ensayos independientes, solo señales anteriores a la transición.
+// El umbral de separación lo define el técnico, no se infiere de la norma.
+function sightAlternativeCandidates(proposal,item,model,coverageStart,minGap){
+ if(!item||!/^S\d+$/.test(item.label)||!(item.s<model.start)||!Number.isFinite(minGap)||minGap<=0)return [];
+ const others=proposal.items.filter(x=>x!==item);
+ // No separar estaciones coincidentes ni desplazar parejas por separado.
+ if(others.some(x=>Math.abs(x.s-item.s)<1e-6))return [];
+ const candidates=[];
+ for(let shift=10;shift<=100;shift+=10){
+  const delta=-shift,target=item.s+delta;
+  if(target<coverageStart-1e-6||target>=model.start)continue;
+  let p;try{p=adjustmentPosition(proposal,item,delta,coverageStart);}catch(_){continue;}
+  if(p.after.some(g=>g!==null&&g<minGap-1e-6))continue;
+  candidates.push({delta,...p});
+ }
+ return candidates;
+}
+function sightStationRanges(mesh,line,profile,travel,model,plaques,right,eye,D){
+ const ranges=plaques.map(o=>sightPlateRange(mesh,line,profile,travel,model,o,right,eye,D));
+ return {ranges,continuous:ranges.length?Math.min(...ranges.map(v=>v.continuous)):0,
+  full:ranges.length>0&&ranges.every(v=>v.continuous===D),
+  problem:ranges.some(v=>v.problem),
+  incomplete:ranges.some(v=>v.incomplete)};
+}
+function streetViewURL(p,frame){
+ const heading=(Math.atan2(frame.tx,frame.ty)*180/Math.PI+360)%360;
+ return 'https://www.google.com/maps/@?'+new URLSearchParams({api:'1',map_action:'pano',viewpoint:p.lat.toFixed(7)+','+p.lon.toFixed(7),heading:heading.toFixed(1),pitch:'0',fov:'80'});
 }
 
 function attachDriverView(slot,context,proposal,a,dir,model,parentSignal){
  const panel=document.createElement('div');
- panel.innerHTML='<p class="notice">Eje IGN IGR-RT suavizado para el visor · sección transversal del proyecto. El modo MDT05 aproxima el alzado mediante pendientes uniformes y acuerdos suavizados; no es la rasante medida. El entorno lateral es una malla aproximada del terreno MDT05. No reproduce puentes, túneles, peraltes, vegetación, obstáculos ni la calzada opuesta; no acredita visibilidad.</p><div role="status" aria-live="polite" class="hint">Preparando el eje…</div><div hidden><label>Geometría vertical<select data-relief><option value="flat">Horizontal</option><option value="mdt">Rasante visual suavizada · MDT05</option></select></label><p class="hint" data-relief-status role="status" aria-live="polite"></p><label style="display:flex;align-items:center;gap:8px;min-height:44px"><input type="checkbox" data-topography disabled style="width:auto;margin:0"> Entorno topográfico MDT05</label><p class="hint" data-topo-status role="status" aria-live="polite">Disponible al activar la rasante visual MDT05.</p><div class="view"><canvas width="960" height="540" style="display:block;width:100%;height:auto" role="img" aria-label="Perspectiva del conductor sobre las curvas de la carretera"></canvas></div><p class="muted" data-position style="margin:6px 0"></p><div class="nextSign" data-next></div><p class="hint" data-angle style="margin:5px 0"></p><div class="two"><div><label>Velocidad de recorrido (km/h)<select data-speed><option>40</option><option>60</option><option selected>80</option><option>100</option><option>120</option></select></label></div><div><label>Ritmo<select data-rate><option value="1" selected>Tiempo real ×1</option><option value="2">×2</option><option value="4">×4</option></select></label></div></div><button type="button" data-play style="width:100%;min-height:44px;margin:6px 0" aria-pressed="false">Recorrer tramo</button><p class="hint" data-play-status role="status" aria-live="polite"></p><label>Posición del observador<input type="range" step="1"></label><div class="buttons jump"><button type="button" class="secondary" data-jump="0">Aproximación</button><button type="button" class="secondary" data-jump="1">Cierre</button><button type="button" class="secondary" data-jump="2">Obra</button><button type="button" class="secondary" data-jump="3">Salida</button></div><div class="two"><div><label>Carril inicial<select><option value="left">Izquierdo</option><option value="right">Derecho · cambio ilustrativo</option></select></label></div><div><label>Altura de ojos<select><option value="1.2">1,20 m</option><option value="1.6" selected>1,60 m</option><option value="2.5">2,50 m</option></select></label></div><div><label>Campo visual<select><option value="55">55°</option><option value="74" selected>74°</option><option value="90">90°</option></select></label></div><div><label>Posición de cámara (m)<input type="number" step="1"></label></div></div><details class="configGroup" data-sight><summary>Visibilidad espacial de señales · ensayo</summary><p class="hint">Requiere rasante visual y entorno lateral MDT05. Usa el carril y altura de ojos seleccionados arriba. Evalúa tres puntos sobre el eje vertical de cada placa, cada 10 m de aproximación; no mide legibilidad ni certifica visibilidad.</p><div class="two" style="align-items:end"><div><label>Distancia de ensayo (m)<input data-sight-distance type="number" min="20" max="250" step="10" value="150"></label></div><button type="button" data-sight-run style="min-height:44px">Analizar señales</button></div><p data-sight-status class="hint" role="status" aria-live="polite"></p><div data-sight-result></div></details><details class="configGroup"><summary>Contrastar eje del visor con ortofotografía</summary><div class="buttons"><button type="button" class="secondary" data-compare>Mostrar entorno del observador</button><button type="button" class="secondary" data-export-axis>Descargar diagnóstico JSON</button></div><p class="hint" data-export-status role="status" aria-live="polite"></p><div data-compare-map></div></details><p class="hint">Estaciones nominales relativas al inicio de obra. Las placas de señales y paneles se dibujan transversales a la tangente local del eje; su cara se deforma en perspectiva. Los márgenes, alturas y dimensiones son los del esquema, no mediciones reales. El MDT lateral se interpola entre muestras; el borde se une al alzado visual. Las barreras metálicas son las declaradas en la configuración, no detectadas automáticamente. Ocultaciones solo gráficas y aproximadas; faltan obstáculos y rasante comprobada.</p></div>';
+ panel.innerHTML='<p class="notice">Eje IGN IGR-RT suavizado para el visor · sección transversal del proyecto. El modo MDT05 aproxima el alzado mediante pendientes uniformes y acuerdos suavizados; no es la rasante medida. El entorno lateral es una malla aproximada del terreno MDT05. No reproduce puentes, túneles, peraltes, vegetación, obstáculos ni la calzada opuesta; no acredita visibilidad.</p><div role="status" aria-live="polite" class="hint">Preparando el eje…</div><div hidden><label>Geometría vertical<select data-relief><option value="flat">Horizontal</option><option value="mdt">Rasante visual suavizada · MDT05</option></select></label><p class="hint" data-relief-status role="status" aria-live="polite"></p><label style="display:flex;align-items:center;gap:8px;min-height:44px"><input type="checkbox" data-topography disabled style="width:auto;margin:0"> Entorno topográfico MDT05</label><p class="hint" data-topo-status role="status" aria-live="polite">Disponible al activar la rasante visual MDT05.</p><div class="view"><canvas width="960" height="540" style="display:block;width:100%;height:auto" role="img" aria-label="Perspectiva del conductor sobre las curvas de la carretera"></canvas></div><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><p class="muted" data-position style="margin:6px 0"></p><a data-streetview target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;min-height:44px;font-weight:600">Ver Street View</a></div><div class="nextSign" data-next></div><p class="hint" data-angle style="margin:5px 0"></p><div class="two"><div><label>Velocidad de recorrido (km/h)<select data-speed><option>40</option><option>60</option><option selected>80</option><option>100</option><option>120</option></select></label></div><div><label>Ritmo<select data-rate><option value="1" selected>Tiempo real ×1</option><option value="2">×2</option><option value="4">×4</option></select></label></div></div><button type="button" data-play style="width:100%;min-height:44px;margin:6px 0" aria-pressed="false">Recorrer tramo</button><p class="hint" data-play-status role="status" aria-live="polite"></p><label>Posición del observador<input type="range" step="1"></label><div class="buttons jump"><button type="button" class="secondary" data-jump="0">Aproximación</button><button type="button" class="secondary" data-jump="1">Cierre</button><button type="button" class="secondary" data-jump="2">Obra</button><button type="button" class="secondary" data-jump="3">Salida</button></div><div class="two"><div><label>Carril inicial<select><option value="left">Izquierdo</option><option value="right">Derecho · cambio ilustrativo</option></select></label></div><div><label>Altura de ojos<select><option value="1.2">1,20 m</option><option value="1.6" selected>1,60 m</option><option value="2.5">2,50 m</option></select></label></div><div><label>Campo visual<select><option value="55">55°</option><option value="74" selected>74°</option><option value="90">90°</option></select></label></div><div><label>Posición de cámara (m)<input type="number" step="1"></label></div></div><details class="configGroup" data-sight><summary>Visibilidad espacial de señales · ensayo</summary><p class="hint">Requiere rasante visual y entorno lateral MDT05. Usa el carril y altura de ojos seleccionados arriba. Evalúa tres puntos sobre el eje vertical de cada placa, cada 10 m de aproximación; no mide legibilidad ni certifica visibilidad.</p><div class="two" style="align-items:end"><div><label>Distancia de ensayo (m)<input data-sight-distance type="number" min="20" max="250" step="10" value="150"></label></div><button type="button" data-sight-run style="min-height:44px">Analizar señales</button></div><p data-sight-status class="hint" role="status" aria-live="polite"></p><div data-sight-result></div><details class="configGroup" data-alt><summary>Buscar posiciones alternativas</summary><p class="hint">Solo señales de preseñalización con posible corte o reverso. Ensaya adelantarlas 10–100 m, sin cruzar otras estaciones ni mover paneles. Cada resultado es independiente; no modifica la propuesta.</p><div class="two" style="align-items:end"><div><label>Separación mínima de ensayo (m)<input data-alt-gap type="number" min="1" max="2000" step="1" placeholder="Indicar"></label></div><button type="button" data-alt-run style="min-height:44px">Buscar alternativas</button></div><p data-alt-status class="hint" role="status" aria-live="polite"></p><div data-alt-result></div></details></details><details class="configGroup"><summary>Contrastar eje del visor con ortofotografía</summary><div class="buttons"><button type="button" class="secondary" data-compare>Mostrar entorno del observador</button><button type="button" class="secondary" data-export-axis>Descargar diagnóstico JSON</button></div><p class="hint" data-export-status role="status" aria-live="polite"></p><div data-compare-map></div></details><p class="hint">Estaciones nominales relativas al inicio de obra. Las placas de señales y paneles se dibujan transversales a la tangente local del eje; su cara se deforma en perspectiva. Los márgenes, alturas y dimensiones son los del esquema, no mediciones reales. El MDT lateral se interpola entre muestras; el borde se une al alzado visual. Las barreras metálicas son las declaradas en la configuración, no detectadas automáticamente. Ocultaciones solo gráficas y aproximadas; faltan obstáculos y rasante comprobada.</p></div>';
  const status=panel.querySelector('[role=status]'),controls=status.nextElementSibling,canvas=panel.querySelector('canvas'),ctx=canvas.getContext('2d'),slider=panel.querySelector('input[type=range]'),position=panel.querySelector('input[type=number]'),[relief,driveSpeed,playRate,lane,eye,fov]=panel.querySelectorAll('select'),reliefStatus=panel.querySelector('[data-relief-status]'),play=panel.querySelector('[data-play]'),playStatus=panel.querySelector('[data-play-status]'),topo=panel.querySelector('[data-topography]'),topoStatus=panel.querySelector('[data-topo-status]');
  slot.replaceChildren(panel);
  let line,min,max,ready=false,scheduled=false,objects=[],bounds,g,data,profile=null,profileStep=0,loadingProfile=false;
  let travel=null,station=0,distance=0,playing=false,played=false,lastTick=null,lastDraw=-Infinity,topography=null,loadingTopo=false;
  const sight=panel.querySelector('[data-sight]'),sightDistance=sight.querySelector('[data-sight-distance]'),sightRun=sight.querySelector('[data-sight-run]'),sightStatus=sight.querySelector('[data-sight-status]'),sightResult=sight.querySelector('[data-sight-result]');
- let sightEpoch=0,sightSurface=null;
+ const alt=panel.querySelector('[data-alt]'),altGap=alt.querySelector('[data-alt-gap]'),altRun=alt.querySelector('[data-alt-run]'),altStatus=alt.querySelector('[data-alt-status]'),altResult=alt.querySelector('[data-alt-result]');
+ let sightEpoch=0,sightSurface=null,altEpoch=0;
+ function resetAlt(){altEpoch++;altRun.disabled=false;altResult.replaceChildren();altStatus.textContent='';}
+ altGap.addEventListener('input',resetAlt);
+
  function resetSight(){
-  sightEpoch++;sightRun.disabled=false;sightResult.replaceChildren();
+  sightEpoch++;sightRun.disabled=false;sightResult.replaceChildren();resetAlt();
   sightStatus.textContent=profile&&topography&&relief.value==='mdt'&&topo.checked?'Listo para analizar.':'Activa la rasante visual MDT05 y el entorno topográfico lateral.';
  }
  for(const el of [relief,topo,lane,eye,sightDistance])el.addEventListener('change',resetSight);
@@ -1058,6 +1093,47 @@ function attachDriverView(slot,context,proposal,a,dir,model,parentSignal){
    sightResult.append(wrap,note);sightStatus.textContent=clear+'/'+plaques.length+' placas sin corte en los puntos y distancias ensayados.';
   }catch(e){if(current())sightStatus.textContent='No se pudo analizar: '+e.message;}
   finally{if(current())sightRun.disabled=false;}
+ });
+ altRun.addEventListener('click',async()=>{
+  resetAlt();
+  if(!ready||loadingProfile||loadingTopo||!profile||!topography||relief.value!=='mdt'||!topo.checked){altStatus.textContent='Activa la rasante visual y el entorno lateral MDT05.';return;}
+  if(!altGap.value||!altGap.checkValidity()){altStatus.textContent='Indica la separación mínima para el ensayo (no es un valor reglamentario automático).';return;}
+  if(!sightDistance.value||!sightDistance.checkValidity()){altStatus.textContent='Introduce una distancia de visibilidad de ensayo válida.';return;}
+  pause('Recorrido en pausa para buscar posiciones.');
+  const epoch=altEpoch,D=Number(sightDistance.value),gap=Number(altGap.value),right=lane.value==='right',height=Number(eye.value),current=()=>epoch===altEpoch&&!parentSignal.aborted&&panel.isConnected;
+  altRun.disabled=true;
+  const say=()=>new Promise(resolve=>setTimeout(resolve,0));
+  try{
+   if(!sightSurface)sightSurface=sightMesh(line,profile,topography,model.w);
+   const items=proposal.items.filter(x=>/^S\d+$/.test(x.label)&&x.s<model.start),table=document.createElement('table'),head=table.createTHead().insertRow(),body=table.createTBody();
+   for(const name of ['Señal / PK original','Resultado original','Alternativa independiente','Separaciones antes / después']){const th=document.createElement('th');th.textContent=name;head.append(th);}
+   const fmt=v=>v===null?'—':Math.round(v)+' m',range=v=>v.continuous?'10–'+v.continuous+' m':'Sin tramo confirmado';
+   let alternatives=0,considered=0;
+   for(let i=0;i<items.length;i++){
+    if(!current())return;const item=items[i],plaques=objects.filter(o=>o.label===item.label&&o.k==='sign');
+    if(!plaques.length)continue;
+    altStatus.textContent='Comprobando '+item.label+' ('+(i+1)+'/'+items.length+')…';await say();if(!current())return;
+    const original=sightStationRanges(sightSurface,line,profile,travel,model,plaques,right,height,D);
+    if(original.full)continue;
+    considered++;
+    let found=null;
+    const candidates=sightAlternativeCandidates(proposal,item,model,bounds[0],gap);
+    if(original.problem&&!original.incomplete)for(const candidate of candidates){
+     if(!current())return;
+     altStatus.textContent='Ensayando '+item.label+' · adelanto '+(-candidate.delta)+' m…';await say();if(!current())return;
+     const moved=plaques.map(o=>({...o,s:candidate.target})),v=sightStationRanges(sightSurface,line,profile,travel,model,moved,right,height,D);
+     if(v.full){found={...candidate,v};alternatives++;break;}
+    }
+    const row=body.insertRow(),origin=item.label+' · '+item.name+' · '+formatPK(Math.round(a+dir*item.s));
+    const reason=original.incomplete?'Cobertura insuficiente: no se propone cambio':!original.problem?'Sin problema geométrico confirmado':!candidates.length?'Sin margen para desplazar respetando separación y orden':'Ninguna posición ensayada sin cortes';
+    for(const text of [origin,range(original),found?formatPK(Math.round(a+dir*found.target))+' · '+(-found.delta)+' m antes · '+range(found.v):reason,found?found.before.map(fmt).join(' / ')+' → '+found.after.map(fmt).join(' / '):'—'])row.insertCell().textContent=text;
+   }
+   if(!current())return;
+   if(considered){const wrap=document.createElement('div');wrap.style.overflowX='auto';wrap.append(table);altResult.append(wrap);}
+   const note=document.createElement('p');note.className='hint';note.textContent='Separaciones nominales a la estación anterior / posterior: original → alternativa. Se elige el menor adelanto ensayado que despeja todos los puntos y distancias en ambos márgenes de esa estación, si procede. No se verifican separaciones normativas, obstáculos reales ni la validez conjunta de alternativas. Revisar antes de implantar.';altResult.append(note);
+   altStatus.textContent=alternatives+' alternativa(s) entre '+considered+' estación(es) sin tramo completo; '+items.length+' estaciones de preseñalización examinadas.';
+  }catch(e){if(current())altStatus.textContent='No se pudo buscar: '+e.message;}
+  finally{if(current())altRun.disabled=false;}
  });
  const W=canvas.width,H=canvas.height,images=new Map();
  function pause(message='En pausa.'){
@@ -1157,7 +1233,7 @@ function attachDriverView(slot,context,proposal,a,dir,model,parentSignal){
   const report=panel.querySelector('[data-export-status]');
   try{
    const raw=driverAxis(data.axis,a,dir,bounds[0],bounds[1]),recovery=curveChordRecovery(raw);
-   const payload={version:'0.10.4',road:proposal.road,pkOrigin:a,direction:dir,observerPK:Math.round(a+dir*station),observerStation:station,extent:bounds,reference:pointAtPK(data.axis,a),coordinates:'local east/north metres; s = nominal station from pkOrigin',rawAxis:raw,visualAxis:line.map(p=>({s:p.s,x:p.x,y:p.y,dx:p.dx,dy:p.dy})),recoveredIntervals:recovery.recoveredIntervals,protectedStraights:recovery.protectedStraights,suppressedTurns:recovery.suppressed,maximumSampledDeviation:line.deviation};
+   const payload={version:'0.10.5',road:proposal.road,pkOrigin:a,direction:dir,observerPK:Math.round(a+dir*station),observerStation:station,extent:bounds,reference:pointAtPK(data.axis,a),coordinates:'local east/north metres; s = nominal station from pkOrigin',rawAxis:raw,visualAxis:line.map(p=>({s:p.s,x:p.x,y:p.y,dx:p.dx,dy:p.dy})),recoveredIntervals:recovery.recoveredIntervals,protectedStraights:recovery.protectedStraights,suppressedTurns:recovery.suppressed,maximumSampledDeviation:line.deviation};
    const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob);
    const link=document.createElement('a');link.href=url;link.download='senalobra-eje-'+proposal.road+'-'+Math.round(a+dir*station)+'.json';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);
    report.textContent='Diagnóstico preparado. Incluye únicamente el eje cartográfico de este tramo, su reconstrucción y el PK del observador.';
@@ -1226,6 +1302,7 @@ function attachDriverView(slot,context,proposal,a,dir,model,parentSignal){
   }
   ctx.fillStyle='#142c42';ctx.fillRect(0,0,W,36);ctx.fillStyle='white';ctx.font='bold 14px system-ui';ctx.textAlign='left';ctx.fillText(terrain?'EJE IGN · ALZADO REGULARIZADO · ENSAYO':'EJE IGN SUAVIZADO · RASANTE HORIZONTAL',12,23);
   ctx.textAlign='right';ctx.fillText(proposal.road+' · '+formatPK(Math.round(a+dir*s)),W-12,23);
+  panel.querySelector('[data-streetview]').href=streetViewURL(pointAtPK(data.axis,a+dir*s),driverFrame(line,s));
   const phase=s<m.start?'Aproximación':s<m.end?'Transición':s<0?'Resguardo':s<m.len?'Obra':s<m.len+m.recovery?'Recuperación':'Salida';
   panel.querySelector('[data-position]').textContent=phase+' · PK '+formatPK(Math.round(a+dir*s))+' · Estación '+Math.round(s)+' m'+(terrain?' · Cota visual '+driverElevation(terrain,s).toFixed(1)+' m · Pendiente visual '+(proj.grade*100).toFixed(1)+' %':'');
   const next=proposal.items.find(x=>x.label.startsWith('S')&&x.s>=s);const nextPanel=proposal.items.find(x=>x.label.startsWith('P')&&x.s>=s);
