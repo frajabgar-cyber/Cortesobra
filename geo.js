@@ -1,4 +1,4 @@
-/* SEÑALOBRA 0.9.1.1: localizador IGN, estimación entre hitos; no eje validado. */
+/* SEÑALOBRA 0.9.2: eje vectorial experimental IGR-RT y localización IGN. */
 (function(){
 'use strict';
 const API='https://www.cartociudad.es/geocoder/api/geocoder/candidates';
@@ -39,7 +39,7 @@ function markers(data,road,km,province){
  const hits=data.filter(x=>x.type==='portal'&&String(x.provinceCode).padStart(2,'0')===province&&Number(x.portalNumber)===km&&norm(x.address).split(/\s+KM\s+/)[0]===road&&norm(x.address).includes(' KM ')&&!x.noNumber&&x.lat!=null&&x.lng!=null&&valid(...xy(x))).map(x=>({lon:Number(x.lng),lat:Number(x.lat),muni:x.muni||'',id:x.id}));
  if(!hits.length)throw Error(road+' PK '+km+': ningún hito coincidente en provincia '+province+'. Revisa carretera, PK y provincia.');
  if(hits.some(a=>hits.some(b=>dist(a,b)>100)))throw Error('Hitos ambiguos o separados más de 100 m en PK '+km+'. No se puede elegir automáticamente.');
- return {lon:hits.reduce((s,p)=>s+p.lon,0)/hits.length,lat:hits.reduce((s,p)=>s+p.lat,0)/hits.length,count:hits.length,muni:hits[0].muni,km};
+ return {lon:hits.reduce((s,p)=>s+p.lon,0)/hits.length,lat:hits.reduce((s,p)=>s+p.lat,0)/hits.length,count:hits.length,muni:hits[0].muni,km,hits};
 }
 async function query(road,km,province,signal){
  const url=API+'?'+new URLSearchParams({q:road+' '+km,limit:'20'});
@@ -54,24 +54,88 @@ function estimate(m,a,b){
  const t=(m-a.km*1000)/1000;
  return {pk:m,lon:a.lon+(b.lon-a.lon)*t,lat:a.lat+(b.lat-a.lat)*t,estimated:true,muni:a.muni};
 }
-function showMap(out,pts){
+/* Reconstrucción orientativa mediante hitos enlazados a la red IGR-RT. */
+const RT='https://api-features.idee.es/collections/';
+function along(line){const s=[0];for(let i=1;i<line.length;i++)s.push(s[i-1]+dist(line[i-1],line[i]));return s;}
+function at(line,s,d){if(d<=0)return line[0];if(d>=s.at(-1))return line.at(-1);let i=1;while(s[i]<d)i++;const t=(d-s[i-1])/(s[i]-s[i-1]||1),a=line[i-1],b=line[i];return {lon:a.lon+(b.lon-a.lon)*t,lat:a.lat+(b.lat-a.lat)*t};}
+function cut(line,s,a,b){if(a>b)return cut(line,s,b,a).reverse();return [at(line,s,a),...line.filter((p,i)=>s[i]>a&&s[i]<b),at(line,s,b)];}
+function snap(line,s,p){let best={err:Infinity,d:0};const k=Math.cos(p.lat*Math.PI/180);for(let i=1;i<line.length;i++){const a=line[i-1],b=line[i],dx=(b.lon-a.lon)*k,dy=b.lat-a.lat;const t=Math.max(0,Math.min(1,(((p.lon-a.lon)*k)*dx+(p.lat-a.lat)*dy)/(dx*dx+dy*dy||1)));const q={lon:a.lon+(b.lon-a.lon)*t,lat:a.lat+(b.lat-a.lat)*t},err=dist(q,p);if(err<best.err)best={err,d:s[i-1]+t*(s[i]-s[i-1])};}return best;}
+const pkDir=(p)=>String(p.sentidopk||'').split('/').pop();
+function point(c){return {lon:Number(c[0]),lat:Number(c[1])};}
+function identify(features,entry,dir){
+ const tag=dir===1?'inDirection':'inOppositeDirection';
+ const ids=new Map(entry.hits.map(h=>[String(h.id),h]));
+ const hits=features.filter(f=>{const p=f.properties||{},h=ids.get(String(p.id_pk));return h&&f.geometry?.type==='Point'&&Number(p.numero)===entry.km&&Number(p.tipo_porpk)===2&&pkDir(p)===tag&&p.localid_tramo&&p.localid_vial&&dist(h,point(f.geometry.coordinates))<15;});
+ if(hits.length!==1)throw Error('No hay un hito inequívoco para PK '+entry.km+' en sentido '+(dir===1?'creciente':'decreciente')+'.');
+ return {p:point(hits[0].geometry.coordinates),edge:hits[0].properties.localid_tramo,road: hits[0].properties.localid_vial};
+}
+async function features(collection,bbox,signal){
+ const url=RT+collection+'/items?'+new URLSearchParams({bbox:bbox.join(','),limit:'1000',f:'json'});
+ const res=await fetch(url,{signal,cache:'no-store'});if(!res.ok)throw Error('IGR-RT HTTP '+res.status);
+ const v=await res.json();if(v.type!=='FeatureCollection'||!Array.isArray(v.features))throw Error('Respuesta vectorial no válida.');
+ if(v.links?.some(l=>l.rel==='next')||Number(v.numberMatched)>v.features.length)throw Error('Consulta vectorial incompleta: reduce el tramo.');
+ return v.features;
+}
+function routeBetween(raw,a,b){
+ if(a.road!==b.road)throw Error('Los hitos no pertenecen al mismo vial IGN.');
+ const edges=new Map();
+ for(const f of raw){const p=f.properties||{},form=String(p.formofway_href||'').split('/').pop();
+ if(f.geometry?.type!=='LineString'||p.surfacecategory!=='paved'||!['freeway','motorway'].includes(form)||p.functionalclass!=='mainRoad')continue;
+ const line=f.geometry.coordinates.map(point);if(line.length<2||line.some(p=>!valid(p.lon,p.lat)))continue;
+ const s=along(line);if(s.at(-1)<=0)continue;edges.set(String(f.id),{line,s,L:s.at(-1),form});}
+ const ea=edges.get(a.edge),eb=edges.get(b.edge);if(!ea||!eb||ea.form!==eb.form)throw Error('El tronco asociado a los hitos no está disponible.');
+ const sa=snap(ea.line,ea.s,a.p),sb=snap(eb.line,eb.s,b.p);if(sa.err>12||sb.err>12)throw Error('Hito separado de su eje más de 12 m.');
+ const graph=new Map(),key=p=>p.lon.toFixed(7)+','+p.lat.toFixed(7);
+ function link(u,v,line,L){if(u===v||L<=0.0001)return;for(const [x,y,coords] of [[u,v,line],[v,u,line.slice().reverse()]]){if(!graph.has(x))graph.set(x,[]);graph.get(x).push({to:y,line:coords,L});}}
+ let start,end;
+ for(const [id,e] of edges){if(e.form!==ea.form)continue;
+ const cuts=[{d:0,k:key(e.line[0])},{d:e.L,k:key(e.line.at(-1))}];
+ function insert(s,name){if(s.d<0.0001)return cuts[0].k;if(e.L-s.d<0.0001)return cuts[1].k;const other=cuts.find(c=>Math.abs(c.d-s.d)<0.0001);if(other)return other.k;cuts.push({d:s.d,k:name});return name;}
+ if(id===a.edge)start=insert(sa,'@inicio');if(id===b.edge)end=insert(sb,'@fin');
+ cuts.sort((x,y)=>x.d-y.d);for(let j=1;j<cuts.length;j++){const x=cuts[j-1],y=cuts[j];link(x.k,y.k,cut(e.line,e.s,x.d,y.d),y.d-x.d);}
+ }
+ if(!start||!end||start===end)throw Error('Los hitos no delimitan un eje.');
+ const routes=[];let steps=0;function dfs(u,visited,path,L){if(++steps>15000)throw Error('Red demasiado compleja.');if(L>1400||routes.length>1)return;if(u===end){if(L>=600)routes.push({path,L});return;}for(const e of graph.get(u)||[]){if(visited.has(e.to))continue;visited.add(e.to);dfs(e.to,visited,[...path,e],L+e.L);visited.delete(e.to);}}
+ dfs(start,new Set([start]),[],0);
+ if(routes.length!==1)throw Error(routes.length?'Hay más de un recorrido compatible entre hitos.':'No se encuentra una conexión continua entre hitos.');
+ const line=routes[0].path.flatMap((e,i)=>i?e.line.slice(1):e.line);if(line.length<2)throw Error('Eje insuficiente.');
+ return line;
+}
+async function reconstruct(entries,dir,a,b,signal){
+ const intervals=await Promise.all(entries.slice(0,-1).map(async (x,i)=>{
+ const y=entries[i+1];if(y.km!==x.km+1)throw Error('Faltan hitos intermedios.');
+ const all=[...x.hits,...y.hits],xs=all.map(p=>p.lon),ys=all.map(p=>p.lat);
+ const bbox=[Math.min(...xs)-.004,Math.min(...ys)-.003,Math.max(...xs)+.004,Math.max(...ys)+.003];
+ const [ms,rs]=await Promise.all([features('markerpost',bbox,signal),features('roadlink',bbox,signal)]);
+ const selected=routeBetween(rs,identify(ms,x,dir),identify(ms,y,dir));
+ let other=null;try{other=routeBetween(rs,identify(ms,x,-dir),identify(ms,y,-dir));}catch(_){}
+ const low=Math.max(Math.min(a,b),x.km*1000),high=Math.min(Math.max(a,b),y.km*1000);
+ function trim(line){const s=along(line),len=s.at(-1);return cut(line,s,len*(low/1000-x.km),len*(high/1000-x.km));}
+ return {selected:trim(selected),other:other?trim(other):null};
+ }));
+ function combine(key){const lines=intervals.map(v=>v[key]);if(lines.some(v=>!v))return null;for(let i=1;i<lines.length;i++)if(dist(lines[i-1].at(-1),lines[i][0])>2)throw Error('Discontinuidad entre ejes kilométricos.');const line=lines.flatMap((v,i)=>i?v.slice(1):v);return dir===1?line:line.reverse();}
+ const selected=combine('selected');let other=null;try{other=combine('other');}catch(_){}
+ return {selected,other,length:along(selected).at(-1)};
+}
+function showMap(out,pts,axis){
  const merc=p=>({x:p.lon*20037508.34/180,y:Math.log(Math.tan(Math.PI/4+p.lat*Math.PI/360))*20037508.34/Math.PI});
- const p=pts.map(merc),cx=(p[0].x+p[1].x)/2,cy=(p[0].y+p[1].y)/2;
- const h=Math.max(300,Math.abs(p[0].y-p[1].y)+200,(Math.abs(p[0].x-p[1].x)+200)/1.5),w=h*1.5;
+ const p=pts.map(merc),all=[...pts,...(axis?.selected||[]),...(axis?.other||[])].map(merc),xs=all.map(v=>v.x),ys=all.map(v=>v.y),cx=(Math.min(...xs)+Math.max(...xs))/2,cy=(Math.min(...ys)+Math.max(...ys))/2;
+ const h=Math.max(300,Math.max(...ys)-Math.min(...ys)+200,(Math.max(...xs)-Math.min(...xs)+200)/1.5),w=h*1.5;
  const left=cx-w/2,bottom=cy-h/2,top=cy+h/2;
  const map=document.createElement('div');map.style.cssText='position:relative;aspect-ratio:3/2;background:#e8eef4;overflow:hidden;border-radius:8px;margin:10px 0';
  const img=document.createElement('img');img.alt='Ortofotografía PNOA del entorno estimado';img.style.cssText='width:100%;height:100%;display:block;object-fit:fill';
- img.src=WMS+'?'+new URLSearchParams({SERVICE:'WMS',VERSION:'1.1.1',REQUEST:'GetMap',LAYERS:'OI.OrthoimageCoverage',STYLES:'',SRS:'EPSG:3857',BBOX:[left,bottom,left+w,top].join(','),WIDTH:'900',HEIGHT:'600',FORMAT:'image/jpeg'});
+ const imageURL=WMS+'?'+new URLSearchParams({SERVICE:'WMS',VERSION:'1.1.1',REQUEST:'GetMap',LAYERS:'OI.OrthoimageCoverage',STYLES:'',SRS:'EPSG:3857',BBOX:[left,bottom,left+w,top].join(','),WIDTH:'900',HEIGHT:'600',FORMAT:'image/jpeg'});
  map.append(img);
  const overlay=document.createElement('div');overlay.style.cssText='position:absolute;inset:0;pointer-events:none';
+ if(axis){const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 900 600');svg.style.cssText='position:absolute;width:100%;height:100%;inset:0';svg.setAttribute('aria-label','Ejes de la carretera');for(const [line,color,width] of [[axis.other,'#38bdf8',4],[axis.selected,'#ffb000',6]]){if(!line)continue;const path=document.createElementNS(ns,'polyline');path.setAttribute('points',line.map(merc).map(v=>((v.x-left)/w*900).toFixed(2)+','+((top-v.y)/h*600).toFixed(2)).join(' '));path.setAttribute('fill','none');path.setAttribute('stroke',color);path.setAttribute('stroke-width',width);path.setAttribute('stroke-linecap','round');path.setAttribute('stroke-linejoin','round');svg.append(path);}overlay.append(svg);}
  p.forEach((v,i)=>{const dot=document.createElement('span');dot.textContent=i?'F':'I';dot.style.cssText='position:absolute;transform:translate(-50%,-50%);background:#173e62;color:white;border:2px solid white;border-radius:50%;width:26px;height:26px;display:grid;place-items:center;font-weight:bold;box-shadow:0 1px 5px #0008;left:'+((v.x-left)/w*100)+'%;top:'+((top-v.y)/h*100)+'%';overlay.append(dot);});
- map.append(overlay);overlay.hidden=true;img.onload=()=>{overlay.hidden=false;};img.onerror=()=>{map.replaceChildren();map.style.aspectRatio='auto';map.textContent='Ortofotografía no disponible; utiliza los enlaces de mapa.';};
- out.append(map);const attr=document.createElement('small');attr.textContent='Ortofotografía: PNOA / IGN. I: inicio; F: final. Localización orientativa, no eje de la calzada.';attr.className='hint';out.append(attr);
+ map.append(overlay);img.onerror=()=>{img.style.visibility='hidden';const note=document.createElement('span');note.textContent='PNOA no disponible';note.style.cssText='position:absolute;top:3px;left:5px;color:#142c42;background:white;padding:3px;font-size:12px';map.append(note);};img.src=imageURL;
+ out.append(map);const attr=document.createElement('small');attr.textContent=axis?'PNOA / IGN · naranja: calzada seleccionada · azul: calzada opuesta (si disponible) · I/F: inicio y final.':'PNOA / IGN · I/F: extremos aproximados, sin eje acreditado.';attr.className='hint';out.append(attr);
 }
 function init(){
  const form=document.querySelector('#rightMain .config form');if(!form||document.getElementById('geoSection'))return;
  const section=document.createElement('details');section.id='geoSection';section.className='configGroup';
- section.innerHTML='<summary>Localización real · PPKK (IGN)</summary><div class="hint">Sin GPS. Los hitos del IGN permiten estimar los extremos; no acreditan calzada ni visibilidad.</div><label for="geoProvince">Provincia (código INE)</label><input id="geoProvince" value="04" inputmode="numeric" maxlength="2"><label for="geoEnd">PK final de obra</label><input id="geoEnd" placeholder="750+650" inputmode="numeric"><div class="buttons"><button type="button" id="geoLocate">Localizar tramo</button></div><div id="geoStatus" role="status" aria-live="polite" class="status"></div><div id="geoOutput"></div>';
+ section.innerHTML='<summary>Localización real · PPKK (IGN)</summary><div class="hint">Sin GPS. Eje vectorial experimental para autovías y autopistas. No acredita la visibilidad.</div><label for="geoProvince">Provincia (código INE)</label><input id="geoProvince" value="04" inputmode="numeric" maxlength="2"><label for="geoEnd">PK final de obra</label><input id="geoEnd" placeholder="750+650" inputmode="numeric"><div class="buttons"><button type="button" id="geoLocate">Localizar tramo</button></div><div id="geoStatus" role="status" aria-live="polite" class="status"></div><div id="geoOutput"></div>';
  const first=form.querySelector('details');if(first)first.after(section);else form.prepend(section);
  const end=section.querySelector('#geoEnd'),status=section.querySelector('#geoStatus'),out=section.querySelector('#geoOutput'),btn=section.querySelector('#geoLocate'),province=section.querySelector('#geoProvince');
  const fields=['road','pk','direction'].map(id=>document.getElementById(id));let revision=0,controller;
@@ -79,7 +143,7 @@ function init(){
  function invalidate(){revision++;if(controller)controller.abort();out.replaceChildren();status.textContent='';btn.disabled=false;}
  [...fields,end,province].filter(Boolean).forEach(el=>{el.addEventListener('input',invalidate);el.addEventListener('change',invalidate);});
  btn.addEventListener('click',async()=>{
- invalidate();const rev=revision;btn.disabled=true;const c=new AbortController();controller=c;const timer=setTimeout(()=>c.abort(),20000);
+ invalidate();const rev=revision;btn.disabled=true;const c=new AbortController();controller=c;const timer=setTimeout(()=>c.abort(),45000);
  try{
  const road=norm(fields[0].value),a=parsePK(fields[1].value),b=parsePK(end.value),dir=Number(fields[2].value),raw=province.value.trim(),code=raw.padStart(2,'0');
  if(!/^[A-Z0-9-]{1,20}$/.test(road))throw Error('Carretera inválida.');
@@ -87,17 +151,20 @@ function init(){
  if(![1,-1].includes(dir)||(b-a)*dir<=0)throw Error('El PK final debe avanzar en el sentido seleccionado.');
  if(Math.abs(b-a)>5000)throw Error('Longitud superior a 5 km: revisa los PPKK.');
  status.textContent='Consultando hitos oficiales del IGN…';
- const kms=[...new Set([a,b].flatMap(m=>[Math.floor(m/1000),Math.ceil(m/1000)]))];
+ const low=Math.floor(Math.min(a,b)/1000),high=Math.ceil(Math.max(a,b)/1000),kms=Array.from({length:high-low+1},(_,i)=>low+i);
  const entries=await Promise.all(kms.map(k=>query(road,k,code,c.signal)));
  if(rev!==revision)return;
  const byKm=new Map(entries.map(v=>[v.km,v]));
- const pts=[a,b].map(m=>estimate(m,byKm.get(Math.floor(m/1000)),byKm.get(Math.ceil(m/1000))));
+ let axis=null,axisError='';status.textContent='Reconstruyendo calzadas con la red IGR-RT…';
+ try{axis=await reconstruct(entries,dir,a,b,c.signal);}catch(e){if(c.signal.aborted)throw e;axisError=e.message;}
+ if(rev!==revision)return;
+ const pts=axis?[{...axis.selected[0],pk:a,estimated:true},{...axis.selected.at(-1),pk:b,estimated:true}]:[a,b].map(m=>estimate(m,byKm.get(Math.floor(m/1000)),byKm.get(Math.ceil(m/1000))));
  if(dist(...pts)<1)throw Error('Extremos coincidentes o demasiado próximos.');
- status.textContent='Localización orientativa obtenida · IGN CartoCiudad';
+ status.textContent=axis?'Eje vectorial localizado · IGR-RT (experimental)':'Solo localización orientativa · '+axisError;
  const p=document.createElement('p');p.className='hint';p.textContent='Longitud nominal: '+Math.abs(b-a)+' m. '+entries.map(v=>'PK '+v.km+' ('+v.muni+', '+v.count+' hito/s)').join(' · ');out.append(p);
- showMap(out,pts);
+ if(axis){const info=document.createElement('p');info.className='hint';info.textContent='Longitud sobre eje cartográfico: '+Math.round(axis.length)+' m · '+(axis.other?'Dos calzadas identificadas.':'Calzada opuesta no identificada.');out.append(info);}showMap(out,pts,axis);
  pts.forEach((v,i)=>{const line=document.createElement('p');line.className='hint';line.textContent=(i?'Final: ':'Inicio: ')+formatPK(v.pk)+' · '+v.lat.toFixed(5)+', '+v.lon.toFixed(5)+(v.estimated?' (estimado)':' (hito IGN)');out.append(line);const link=document.createElement('a');link.href='https://www.openstreetmap.org/?mlat='+v.lat+'&mlon='+v.lon+'#map=17/'+v.lat+'/'+v.lon;link.target='_blank';link.rel='noopener noreferrer';link.textContent=i?'Ver final en mapa':'Ver inicio en mapa';out.append(link);});
- const warning=document.createElement('p');warning.className='notice';warning.textContent='Los puntos intermedios se estiman por interpolación recta entre hitos enteros; los hitos duplicados se promedian. No se identifica el sentido de cada calzada ni se verifica la visibilidad. El motor de cálculo conserva su geometría esquemática.';out.append(warning);
+ const warning=document.createElement('p');warning.className='notice';warning.textContent=axis?'Trazado cartográfico enlazado mediante los hitos y el sentido IGN. Posiciones aproximadas por calibración de distancias entre hitos. No verifica carriles, señalización ni visibilidad. El motor normativo sigue usando geometría esquemática.':'No se ha podido reconstruir el eje. Extremos aproximados por interpolación recta entre hitos y promedio de duplicados. No usar para implantar señalización.';out.append(warning);
  }catch(e){if(rev===revision)status.textContent=e.name==='AbortError'?'IGN: tiempo agotado o consulta cancelada.':'No se pudo localizar (IGN): '+e.message;}finally{clearTimeout(timer);if(rev===revision)btn.disabled=false;}
  });
 }
