@@ -1,4 +1,4 @@
-/* SEÑALOBRA 0.9.7: sentido automático en planos; perfil del terreno MDT05; PPKK y ámbito de señalización georreferenciado (experimental). */
+/* SEÑALOBRA 0.9.8: sentido automático en planos; perfil del terreno MDT05; PPKK y ámbito de señalización georreferenciado (experimental). */
 (function(){
 'use strict';
 const API='https://www.cartociudad.es/geocoder/api/geocoder/candidates';
@@ -178,7 +178,7 @@ function projectProposal(axis,proposal,a,dir){
  return {stages:proposal.stages.map(([label,l,h,color])=>({label,color,line:axisSlice(axis,pk(l),pk(h))})),
   markers:[...groups].map(([s,items],i)=>({s,pk:Math.round(pk(s)),items,number:i+1,...pointAtPK(axis,pk(s))}))};
 }
-function showMap(out,pts,axis,plan){
+function showMap(out,pts,axis,plan,comparisonLabels=null){
  const merc=p=>({x:p.lon*20037508.34/180,y:Math.log(Math.tan(Math.PI/4+p.lat*Math.PI/360))*20037508.34/Math.PI});
  const p=pts.map(merc),all=[...pts,...(axis?.selected||[]),...(axis?.other||[])].map(merc),xs=all.map(v=>v.x),ys=all.map(v=>v.y),cx=(Math.min(...xs)+Math.max(...xs))/2,cy=(Math.min(...ys)+Math.max(...ys))/2;
  const h=Math.max(300,Math.max(...ys)-Math.min(...ys)+200,(Math.max(...xs)-Math.min(...xs)+200)/1.5),w=h*1.5;
@@ -190,9 +190,12 @@ function showMap(out,pts,axis,plan){
  const overlay=document.createElement('div');overlay.style.cssText='position:absolute;inset:0;pointer-events:none';
  if(axis){const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 900 600');svg.style.cssText='position:absolute;width:100%;height:100%;inset:0';svg.setAttribute('aria-label','Ejes de la carretera');for(const [line,color,width] of [[axis.other,'#38bdf8',4],[axis.selected,'#ffb000',6],...(plan?.stages||[]).map(t=>[t.line,t.color,7])]){if(!line)continue;const path=document.createElementNS(ns,'polyline');path.setAttribute('points',line.map(merc).map(v=>((v.x-left)/w*900).toFixed(2)+','+((top-v.y)/h*600).toFixed(2)).join(' '));path.setAttribute('fill','none');path.setAttribute('stroke',color);path.setAttribute('stroke-width',width);path.setAttribute('stroke-linecap','round');path.setAttribute('stroke-linejoin','round');svg.append(path);}overlay.append(svg);}
  if(plan){for(const m of plan.markers){const v=merc(m),dot=document.createElement('span');dot.textContent=String(m.number);dot.title=m.items.map(x=>x.label+' '+x.name).join(' / ');dot.style.cssText='position:absolute;transform:translate(-50%,-50%);background:#fff;color:#172c42;border:1.5px solid #172c42;border-radius:50%;min-width:18px;height:18px;display:grid;place-items:center;font-size:10px;font-weight:bold;box-shadow:0 1px 3px #0008;left:'+((v.x-left)/w*100)+'%;top:'+((top-v.y)/h*100)+'%';overlay.append(dot);}}
- p.forEach((v,i)=>{const dot=document.createElement('span');dot.textContent=i?'F':'I';dot.style.cssText='position:absolute;transform:translate(-50%,-90%);background:#173e62;color:white;border:2px solid white;border-radius:50%;width:26px;height:26px;display:grid;place-items:center;font-weight:bold;box-shadow:0 1px 5px #0008;left:'+((v.x-left)/w*100)+'%;top:'+((top-v.y)/h*100)+'%';overlay.append(dot);});
+ p.forEach((v,i)=>{const dot=document.createElement('span');dot.textContent=comparisonLabels?comparisonLabels[i]:(i?'F':'I');dot.style.cssText='position:absolute;transform:translate(-50%,-90%);background:'+(comparisonLabels&&i?'#be123c':'#173e62')+';color:white;border:2px solid white;border-radius:50%;width:26px;height:26px;display:grid;place-items:center;font-weight:bold;box-shadow:0 1px 5px #0008;left:'+((v.x-left)/w*100)+'%;top:'+((top-v.y)/h*100)+'%';if(comparisonLabels){
+  const anchor=document.createElement('span');anchor.style.cssText='position:absolute;width:8px;height:8px;border:1.5px solid white;border-radius:50%;background:'+(i?'#be123c':'#173e62')+';transform:translate(-50%,-50%);left:'+((v.x-left)/w*100)+'%;top:'+((top-v.y)/h*100)+'%';overlay.append(anchor);
+  dot.style.transform=i?'translate(5px,-50%)':'translate(calc(-100% - 5px),-50%)';dot.style.width='22px';dot.style.height='22px';
+ }overlay.append(dot);});
  map.append(overlay);img.onerror=()=>{img.style.visibility='hidden';const note=document.createElement('span');note.textContent='PNOA no disponible';note.style.cssText='position:absolute;top:3px;left:5px;color:#142c42;background:white;padding:3px;font-size:12px';map.append(note);};img.src=imageURL;
- out.append(map);const attr=document.createElement('small');attr.textContent=plan?'PNOA / IGN · azul: calzada opuesta (si disponible) · I/F: inicio y fin de obra · números: estaciones longitudinales (no márgenes).':axis?'PNOA / IGN · naranja: calzada seleccionada · azul: calzada opuesta (si disponible) · I/F: inicio y final.':'PNOA / IGN · I/F: extremos aproximados, sin eje acreditado.';attr.className='hint';out.append(attr);
+ out.append(map);const attr=document.createElement('small');attr.textContent=comparisonLabels?'PNOA / IGN · O: original (azul) · A: alternativa (rojo) · eje naranja. Posiciones sobre el eje, no en el margen.':plan?'PNOA / IGN · azul: calzada opuesta (si disponible) · I/F: inicio y fin de obra · números: estaciones longitudinales (no márgenes).':axis?'PNOA / IGN · naranja: calzada seleccionada · azul: calzada opuesta (si disponible) · I/F: inicio y final.':'PNOA / IGN · I/F: extremos aproximados, sin eje acreditado.';attr.className='hint';out.append(attr);
 }
 function renderProposal(out,plan){
  const legend=document.createElement('div');legend.style.cssText='display:flex;flex-wrap:wrap;gap:6px 12px;margin:6px 0;font-size:12px';
@@ -434,6 +437,94 @@ function attachHorizontal(out,context,proposal,a,dir,parentSignal){
  out.append(panel);
 }
 
+// Ensayo aislado: no cambia M, los cuadros, los planos ni las exportaciones.
+function adjustmentPosition(proposal,item,delta,coverageStart){
+ if(!item||!proposal.items.includes(item)||!/^S\d+$/.test(item.label))throw Error('Selecciona una señal.');
+ if(!Number.isInteger(delta)||Math.abs(delta)>100)throw Error('Desplazamiento de ensayo: entre −100 y +100 m enteros.');
+ const target=item.s+delta;
+ if(target<coverageStart-1e-6||target>proposal.end+1e-6)throw Error('El nuevo PK queda fuera del ámbito cartográfico disponible.');
+ const others=proposal.items.filter(x=>x!==item);
+ if(delta&&others.some(x=>delta>0?x.s>item.s&&x.s<=target:x.s<item.s&&x.s>=target))throw Error('El desplazamiento alcanza o rebasa otra estación. Reduce la distancia de ensayo.');
+ const coincident=others.some(x=>x.s===item.s);
+ const gaps=s=>{
+  const before=others.filter(x=>x.s<s).map(x=>s-x.s),after=others.filter(x=>x.s>s).map(x=>x.s-s);
+  return [before.length?Math.min(...before):null,after.length?Math.min(...after):null];
+ };
+ return {target,coincident,before:gaps(item.s),after:gaps(target)};
+}
+function trialProfile(axis,startPK,targetPK,D){
+ const path=axisSlice(axis,startPK,targetPK),ss=along(path),total=ss.at(-1);
+ if(total<D-0.001)return null;
+ // Mismas abscisas relativas y distancia física para las dos posiciones.
+ const n=Math.ceil(D/10);
+ return Array.from({length:n+1},(_,i)=>{
+  const d=D*i/n;return {d,...at(path,ss,Math.max(0,total-D+d))};
+ });
+}
+async function trialClearances(samples,D,eye,sign,signal,progress){
+ const joined=samples.flatMap(x=>x||[]);
+ if(!joined.length)return samples.map(()=>({state:'Sin cobertura previa'}));
+ const points=await loadTerrain(joined,signal,progress);
+ let index=0;
+ return samples.map(x=>{
+  if(!x)return {state:'Sin cobertura previa'};
+  const p=points.slice(index,index+x.length);index+=x.length;
+  return profileScreen(p,p.at(-1),D,eye,sign);
+ });
+}
+function attachAdjustment(out,context,proposal,a,dir,parentSignal){
+ const panel=document.createElement('details');panel.className='configGroup';
+ panel.innerHTML='<summary>Ajuste individual de señales · ensayo</summary><p class="notice">Alternativa provisional independiente. No modifica la propuesta original, el esquema, los planos ni los listados. Los resultados no acreditan visibilidad ni cumplimiento normativo.</p><label>Señal<select></select></label><div class="two"><div><label>Desplazamiento (m)<input type="number" min="-100" max="100" step="1" value="-20"></label></div><div><label>Distancia de ensayo (m)<input type="number" min="20" max="500" step="1" value="150"></label></div><div><label>Altura del ojo (m)<input type="number" min="0.5" max="3" step="0.1" value="1.1"></label></div><div><label>Altura del punto de señal (m)<input type="number" min="0.1" max="5" step="0.1" value="1.5"></label></div></div><p class="hint">− desplaza aguas arriba (antes en sentido de marcha); + desplaza aguas abajo. Máximo 100 m nominales por ensayo; una pareja de señales se desplaza como una estación. Parámetros de ensayo independientes, no valores prescritos.</p><div class="buttons"><button type="button">Comparar posiciones</button><button type="button" class="secondary">Restablecer</button></div><p role="status" aria-live="polite" class="hint"></p><div></div>';
+ const select=panel.querySelector('select'),inputs=[...panel.querySelectorAll('input')],[run,reset]=panel.querySelectorAll('button'),status=panel.querySelector('[role=status]'),result=panel.lastElementChild;
+ const items=proposal.items.filter(x=>/^S\d+$/.test(x.label));
+ for(const item of items){const option=document.createElement('option');option.value=item.label;option.textContent=item.label+' · '+item.name+' · '+formatPK(Math.round(a+dir*item.s));select.append(option);}
+ let revision=0,controller=null;
+ const clear=()=>{revision++;if(controller)controller.abort();result.replaceChildren();status.textContent='';run.disabled=!items.length;};
+ for(const e of [select,...inputs]){e.addEventListener('input',clear);e.addEventListener('change',clear);}
+ reset.addEventListener('click',()=>{select.selectedIndex=0;['-20','150','1.1','1.5'].forEach((v,i)=>inputs[i].value=v);clear();});
+ if(!items.length){run.disabled=true;status.textContent='No hay señales verticales para ensayar.';}
+ run.addEventListener('click',async()=>{
+  clear();const rev=revision;run.disabled=true;
+  const c=new AbortController();controller=c;
+  const cancel=()=>c.abort();parentSignal.addEventListener('abort',cancel,{once:true});if(parentSignal.aborted)cancel();
+  const timer=setTimeout(cancel,90000),current=()=>rev===revision&&!parentSignal.aborted&&panel.isConnected;
+  try{
+   if(inputs.some(e=>!e.value||!e.checkValidity()))throw Error('Introduce valores de ensayo válidos.');
+   const [delta,D,eye,sign]=inputs.map(e=>Number(e.value)),item=items.find(x=>x.label===select.value);
+   status.textContent='Comprobando eje y cobertura previa…';
+   const data=await context();if(!current())return;if(c.signal.aborted)throw new DOMException('Cancelado','AbortError');
+   const position=adjustmentPosition(proposal,item,delta,data.proposal.start);
+   const pks=[a+dir*item.s,a+dir*position.target],startPK=a+dir*data.proposal.start;
+   const geom=pks.map(pk=>horizontalScreen(data.axis,startPK,pk,D));
+   const samples=pks.map(pk=>trialProfile(data.axis,startPK,pk,D));
+   const nf=n=>Number.isFinite(n)?n.toFixed(2):'—',gap=n=>Number.isFinite(n)?n.toFixed(1)+' m':'—';
+   const table=document.createElement('table'),head=table.createTHead().insertRow(),body=table.createTBody();
+   for(const name of ['Indicador','Original','Alternativa']){const th=document.createElement('th');th.textContent=name;head.append(th);}
+   const row=(name,x,y)=>{const tr=body.insertRow();for(const t of [name,x,y])tr.insertCell().textContent=t;return tr;};
+   row('PK estimado',...pks.map(x=>formatPK(Math.round(x))));
+   row('Estación nominal (m)',item.s.toFixed(1),position.target.toFixed(1));
+   row('Separación eje–cuerda (m)',...geom.map(v=>Number.isFinite(v.offset)?nf(v.offset):v.state));
+   row('Distancia a estación anterior',gap(position.before[0]),gap(position.after[0]));
+   row('Distancia a estación posterior',gap(position.before[1]),gap(position.after[1]));
+   const vertical=row('Holgura mínima MDT (m)','Consultando…','Consultando…');
+   const wrap=document.createElement('div');wrap.style.overflowX='auto';wrap.append(table);result.append(wrap);
+   const note=document.createElement('p');note.className='hint';note.textContent='Distancias entre estaciones nominales; no son una comprobación de separación reglamentaria. '+(position.coincident?'La señal original coincide con otro elemento; el resto no se desplaza. ':'')+'Fases de obra y demás elementos sin cambios.';result.append(note);
+   const lo=Math.max(data.proposal.start,Math.min(item.s,position.target)-80),hi=Math.min(proposal.end,Math.max(item.s,position.target)+80);
+   const local=axisSlice(data.axis,a+dir*lo,a+dir*hi);
+   showMap(result,pks.map(pk=>pointAtPK(data.axis,pk)),{selected:local,other:null},null,['O','A']);
+   status.textContent='Consultando cotas de ambas aproximaciones…';
+   try{
+    const vv=await trialClearances(samples,D,eye,sign,c.signal,(n,total)=>{if(current())status.textContent='MDT05: '+n+'/'+total+' cotas.';});
+    if(!current())return;
+    vv.forEach((v,i)=>vertical.cells[i+1].textContent=Number.isFinite(v.clearance)?nf(v.clearance)+' · '+v.state:v.state);
+    status.textContent='Comparación calculada con muestreo MDT de hasta 10 m. '+data.warning;
+   }catch(e){if(!current())return;vertical.cells[1].textContent=vertical.cells[2].textContent='MDT no disponible';status.textContent='Comparación en planta disponible; no se ha calculado la holgura longitudinal.';}
+  }catch(e){if(current())status.textContent=e.name==='AbortError'?'Tiempo agotado. Vuelve a comparar.':e.message;}
+  finally{clearTimeout(timer);parentSignal.removeEventListener('abort',cancel);if(current())run.disabled=false;}
+ });
+ out.append(panel);
+}
+
 function attachTerrain(out,axis,proposal,a,dir,parentSignal,context){
  const panel=document.createElement('details');panel.className='configGroup';
  panel.innerHTML='<summary>Perfil del terreno · IGN MDT05</summary><p class="hint">Cotas del terreno sobre el eje cartográfico. No equivalen necesariamente a la rasante de la calzada, especialmente en puentes, túneles, enlaces y zonas modificadas. No acreditan la distancia de visibilidad.</p><div role="status" aria-live="polite" class="hint"></div><div></div><button type="button" class="secondary" hidden>Reintentar perfil</button>';
@@ -565,6 +656,7 @@ function init(){
   })());
   attachHorizontal(out,context,proposal,a,dir,c.signal);
   attachTerrain(out,axis,proposal,a,dir,c.signal,context);
+  attachAdjustment(out,context,proposal,a,dir,c.signal);
  }
  const warning=document.createElement('p');warning.className='notice';warning.textContent=plan?'Posiciones longitudinales estimadas sobre el eje IGR-RT por calibración entre hitos. Las parejas de señales se agrupan en una estación; no se ubican todavía en su margen ni carril. No verifica visibilidad, obstáculos ni implantación.': 'Ámbito completo no localizado: '+axisError+'. No se colocan señales sobre un eje incompleto. '+(axis?'Se muestra únicamente el tramo de obra.':'Extremos aproximados por interpolación recta entre hitos.');out.append(warning);
  mapBox.hidden=false;mapBox.open=true;
