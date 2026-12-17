@@ -1,4 +1,4 @@
-/* SEÑALOBRA 0.10.8: sentido automático en planos; perfil del terreno MDT05; PPKK y ámbito de señalización georreferenciado (experimental). */
+/* SEÑALOBRA 0.10.9: sentido automático en planos; perfil del terreno MDT05; PPKK y ámbito de señalización georreferenciado (experimental). */
 (function(){
 'use strict';
 const API='https://www.cartociudad.es/geocoder/api/geocoder/candidates';
@@ -180,7 +180,7 @@ function projectProposal(axis,proposal,a,dir){
 }
 function showMap(out,pts,axis,plan,comparisonLabels=null,axisComparison=false,customLegend=null,implantation=null){
  const merc=p=>({x:p.lon*20037508.34/180,y:Math.log(Math.tan(Math.PI/4+p.lat*Math.PI/360))*20037508.34/Math.PI});
- const p=pts.map(merc),all=[...pts,...(axis?.selected||[]),...(axis?.other||[]),...(implantation?.points||[])].map(merc),xs=all.map(v=>v.x),ys=all.map(v=>v.y),cx=(Math.min(...xs)+Math.max(...xs))/2,cy=(Math.min(...ys)+Math.max(...ys))/2;
+ const p=pts.map(merc),all=[...pts,...(axis?.selected||[]),...(axis?.other||[]),...(implantation?.extent||implantation?.points||[])].map(merc),xs=all.map(v=>v.x),ys=all.map(v=>v.y),cx=(Math.min(...xs)+Math.max(...xs))/2,cy=(Math.min(...ys)+Math.max(...ys))/2;
  const pad=implantation?.padding??200,h=Math.max(implantation?.minHeight??300,Math.max(...ys)-Math.min(...ys)+pad,(Math.max(...xs)-Math.min(...xs)+pad)/1.5),w=h*1.5;
  const left=cx-w/2,bottom=cy-h/2,top=cy+h/2;
  const map=document.createElement('div');map.style.cssText='position:relative;aspect-ratio:3/2;background:#e8eef4;overflow:hidden;border-radius:8px;margin:10px 0';
@@ -188,9 +188,15 @@ function showMap(out,pts,axis,plan,comparisonLabels=null,axisComparison=false,cu
  const imageURL=WMS+'?'+new URLSearchParams({SERVICE:'WMS',VERSION:'1.1.1',REQUEST:'GetMap',LAYERS:'OI.OrthoimageCoverage',STYLES:'',SRS:'EPSG:3857',BBOX:[left,bottom,left+w,top].join(','),WIDTH:'900',HEIGHT:'600',FORMAT:'image/jpeg'});
  map.append(img);
  const overlay=document.createElement('div');overlay.style.cssText='position:absolute;inset:0;pointer-events:none';
- if(axis){const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 900 600');svg.style.cssText='position:absolute;width:100%;height:100%;inset:0';svg.setAttribute('aria-label','Ejes de la carretera');for(const [line,color,width] of (axisComparison?[[axis.selected,'#ffb000',6],[axis.other,'#38bdf8',2]]:[[axis.other,'#38bdf8',4],[axis.selected,'#ffb000',6],...(plan?.stages||[]).map(t=>[t.line,t.color,7])])){if(!line)continue;const path=document.createElementNS(ns,'polyline');path.setAttribute('points',line.map(merc).map(v=>((v.x-left)/w*900).toFixed(2)+','+((top-v.y)/h*600).toFixed(2)).join(' '));path.setAttribute('fill','none');path.setAttribute('stroke',color);path.setAttribute('stroke-width',width);path.setAttribute('stroke-linecap','round');path.setAttribute('stroke-linejoin','round');if(axisComparison&&line===axis.other)path.setAttribute('stroke-dasharray','7 4');svg.append(path);}overlay.append(svg);}
+ if(axis&&!implantation?.paths){const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 900 600');svg.style.cssText='position:absolute;width:100%;height:100%;inset:0';svg.setAttribute('aria-label','Ejes de la carretera');for(const [line,color,width] of (axisComparison?[[axis.selected,'#ffb000',6],[axis.other,'#38bdf8',2]]:[[axis.other,'#38bdf8',4],[axis.selected,'#ffb000',6],...(plan?.stages||[]).map(t=>[t.line,t.color,7])])){if(!line)continue;const path=document.createElementNS(ns,'polyline');path.setAttribute('points',line.map(merc).map(v=>((v.x-left)/w*900).toFixed(2)+','+((top-v.y)/h*600).toFixed(2)).join(' '));path.setAttribute('fill','none');path.setAttribute('stroke',color);path.setAttribute('stroke-width',width);path.setAttribute('stroke-linecap','round');path.setAttribute('stroke-linejoin','round');if(axisComparison&&line===axis.other)path.setAttribute('stroke-dasharray','7 4');svg.append(path);}overlay.append(svg);}
  if(implantation){
   const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 900 600');svg.style.cssText='position:absolute;width:100%;height:100%;inset:0';
+  for(const path of implantation.paths||[]){
+   const points=path.line.map(merc).map(v=>((v.x-left)/w*900).toFixed(2)+','+((top-v.y)/h*600).toFixed(2)).join(' ');
+   for(const [color,width,dash] of [[path.outline,path.width+2,null],[path.color,path.width,path.dash]]){
+    if(!color)continue;const el=document.createElementNS(ns,'polyline');el.setAttribute('points',points);el.setAttribute('stroke',color);el.setAttribute('stroke-width',width);el.setAttribute('fill','none');el.setAttribute('stroke-linecap','round');el.setAttribute('stroke-linejoin','round');if(dash)el.setAttribute('stroke-dasharray',dash);svg.append(el);
+   }
+  }
   for(const item of [...implantation.points.filter(p=>p.id!==implantation.selected),...implantation.points.filter(p=>p.id===implantation.selected)]){
    const v=merc(item),x=(v.x-left)/w*900,y=(top-v.y)/h*600,selected=item.id===implantation.selected,color=placementColor(item.kind);
    const dot=document.createElementNS(ns,'circle');dot.setAttribute('cx',x);dot.setAttribute('cy',y);dot.setAttribute('r',selected?'8':item.kind==='cone'||item.kind==='baliza'?'3.5':'5.5');dot.setAttribute('fill',color);dot.setAttribute('stroke',selected?'#111827':'#fff');dot.setAttribute('stroke-width',selected?'3':'1.5');svg.append(dot);
@@ -232,46 +238,104 @@ function buildPlacement(axis,proposal,a,dir,model){
   return {...q,offset,pk,side,fit,...placementPosition(line,ref,q.s,offset)};
  });
 }
-function placementGeoJSON(items,road,dir){
- return {type:'FeatureCollection',name:'SEÑALOBRA · implantación estimada, no apta para replanteo',features:items.map(p=>({type:'Feature',geometry:{type:'Point',coordinates:[Number(p.lon.toFixed(7)),Number(p.lat.toFixed(7))]},properties:{id:p.id,tipo:p.kind,codigo:p.code,elemento:p.name,carretera:road,pk:formatPK(p.pk),sentido:dir===1?'creciente':'decreciente',estacion_m:Number(p.s.toFixed(2)),margen:p.side,offset_m:Number(p.offset.toFixed(2)),estado:p.fit,referencia:'Eje IGR-RT supuesto centro de calzada; desplazamiento transversal teórico. No apto para replanteo.'}}))};
+// Corrección manual cartográfica, independiente de las dimensiones y del cálculo normativo.
+function calibrationAt(cal,s){
+ if(!cal.points.length)return cal.uniform;
+ const p=cal.points;if(s<=p[0].s)return p[0].offset;if(s>=p.at(-1).s)return p.at(-1).offset;
+ let j=1;while(p[j].s<s)j++;
+ const a=p[j-1],b=p[j],t=(s-a.s)/(b.s-a.s);return a.offset+(b.offset-a.offset)*t;
 }
-function placementCSV(items,road,dir){
+function setCalibration(cal,station,value,mode){
+ if(!Number.isFinite(station)||!Number.isFinite(value)||Math.abs(value)>10)throw Error('Corrección manual limitada a ±10 m.');
+ const offset=Math.round(value*100)/100;
+ if(mode==='uniform')return {uniform:offset,points:[]};
+ const points=cal.points.filter(p=>Math.abs(p.s-station)>1e-5);
+ if(points.length>=30)throw Error('Máximo 30 puntos de ajuste.');
+ points.push({s:station,offset});points.sort((a,b)=>a.s-b.s);
+ return {uniform:cal.uniform,points};
+}
+function calibratedPlacement(base,line,ref,cal){
+ return base.map(p=>{const correction=calibrationAt(cal,p.s),total=p.offset+correction;return {...p,correction,totalOffset:total,...placementPosition(line,ref,p.s,total)};});
+}
+function calibrationPaths(line,ref,cal,lo,hi,laneWidth){
+ const ss=[...new Set([...regularGrid(lo,hi,4),...line.filter(p=>p.s>lo&&p.s<hi).map(p=>p.s),...cal.points.filter(p=>p.s>lo&&p.s<hi).map(p=>p.s)])].sort((a,b)=>a-b);
+ const path=(delta,corrected)=>ss.map(s=>placementPosition(line,ref,s,(corrected?calibrationAt(cal,s):0)+delta));
+ return [{line:path(-laneWidth,true),color:'#ffffff',width:2,outline:'#334155'},{line:path(laneWidth,true),color:'#ffffff',width:2,outline:'#334155'},{line:path(0,true),color:'#22d3ee',width:4,outline:'#172033'},{line:path(0,false),color:'#f59e0b',width:1.8,dash:'7 5'}];
+}
+function placementGeoJSON(items,road,dir,cal={uniform:0,points:[]}){
+ return {type:'FeatureCollection',name:'SEÑALOBRA · implantación estimada, no apta para replanteo',ajuste_cartografico:{modo:cal.points.length?'puntos':'uniforme',uniforme_m:cal.uniform,puntos:cal.points.map(p=>({estacion_m:p.s,correccion_m:p.offset})),interpolacion:'Lineal entre puntos; extremo más cercano fuera del intervalo. Positivo a la derecha según sentido de marcha.'},features:items.map(p=>({type:'Feature',geometry:{type:'Point',coordinates:[Number(p.lon.toFixed(7)),Number(p.lat.toFixed(7))]},properties:{id:p.id,tipo:p.kind,codigo:p.code,elemento:p.name,carretera:road,pk:formatPK(p.pk),sentido:dir===1?'creciente':'decreciente',estacion_m:Number(p.s.toFixed(2)),margen:p.side,offset_m:Number(p.offset.toFixed(2)),correccion_eje_m:Number((p.correction??0).toFixed(2)),offset_igr_m:Number((p.totalOffset??p.offset).toFixed(2)),estado:p.fit,referencia:'Eje IGR-RT con ajuste manual cartográfico, si procede; offset teórico respecto al centro supuesto de calzada. No apto para replanteo.'}}))};
+}
+function placementCSV(items,road,dir,cal={uniform:0,points:[]}){
  const safe=v=>'"'+String(v??'').replace(/^[=+@-]/,c=>"'"+c).replace(/"/g,'""')+'"';
- const cols=['ID','Tipo','Código','Elemento','Carretera','PK estimado','Sentido','Estación m','Margen','Offset m (+ derecha)','Longitud WGS84','Latitud WGS84','Estado','Advertencia'];
- const values=placementGeoJSON(items,road,dir).features.map(f=>{const p=f.properties;return [p.id,p.tipo,p.codigo,p.elemento,p.carretera,p.pk,p.sentido,p.estacion_m,p.margen,p.offset_m,f.geometry.coordinates[0],f.geometry.coordinates[1],p.estado,p.referencia];});
+ const cols=['ID','Tipo','Código','Elemento','Carretera','PK estimado','Sentido','Estación m','Margen','Offset modelo m (+ derecha)','Corrección eje m','Offset total IGR m','Longitud WGS84','Latitud WGS84','Estado','Advertencia'];
+ const values=placementGeoJSON(items,road,dir,cal).features.map(f=>{const p=f.properties;return [p.id,p.tipo,p.codigo,p.elemento,p.carretera,p.pk,p.sentido,p.estacion_m,p.margen,p.offset_m,p.correccion_eje_m,p.offset_igr_m,f.geometry.coordinates[0],f.geometry.coordinates[1],p.estado,p.referencia];});
  return '\ufeff'+[cols,...values].map(row=>row.map(v=>typeof v==='number'?String(v):safe(v)).join(';')).join('\r\n');
 }
 function attachPlacement(out,axis,proposal,a,dir,model,parentSignal){
  const panel=document.createElement('details');panel.className='configGroup';
- panel.innerHTML='<summary>Implantación georreferenciada · ensayo</summary><p class="notice">Se supone que el eje original IGR-RT coincide con el centro de la calzada seleccionada; se aplican los desplazamientos transversales de la sección configurada. No se conocen los bordes reales, peraltes, obstáculos ni anchuras medidas. Coordenadas aproximadas, no aptas para replanteo ni para certificar implantación.</p><p data-place-status class="hint" role="status" aria-live="polite"></p><div data-place-controls hidden><div class="two"><div><label>Elementos<select data-place-kind><option value="all">Todos</option><option value="sign">Señales</option><option value="panel">Paneles</option><option value="cone">Conos</option><option value="baliza">Balizas</option></select></label></div><div><label>Escala del mapa<select data-place-scale><option value="detail">Detalle local</option><option value="overview">Todo el ámbito</option></select></label></div></div><label>Elemento<select data-place-select></select></label><p data-place-info class="hint" aria-live="polite"></p><div data-place-map></div><div class="buttons"><button type="button" class="secondary" data-place-csv>CSV · todos los elementos</button><button type="button" class="secondary" data-place-json>GeoJSON · todos los elementos</button></div><p class="hint">WGS84 (longitud, latitud). Offset respecto al eje supuesto: positivo a la derecha y negativo a la izquierda según el sentido de marcha. Las posiciones se exportan como centros teóricos de los elementos, no huellas ni coordenadas topográficas.</p></div>';
+ panel.innerHTML='<summary>Implantación georreferenciada · ensayo</summary><p class="notice">Se parte del eje IGR-RT como centro supuesto de la calzada. Puedes ajustarlo manualmente sobre la ortofoto y se aplican los desplazamientos transversales de la sección configurada. No se conocen los bordes reales, peraltes, obstáculos ni anchuras medidas. Coordenadas aproximadas, no aptas para replanteo ni para certificar implantación.</p><p data-place-status class="hint" role="status" aria-live="polite"></p><div data-place-controls hidden><div class="two"><div><label>Elementos<select data-place-kind><option value="all">Todos</option><option value="sign">Señales</option><option value="panel">Paneles</option><option value="cone">Conos</option><option value="baliza">Balizas</option></select></label></div><div><label>Escala del mapa<select data-place-scale><option value="detail">Detalle local</option><option value="overview">Todo el ámbito</option></select></label></div></div><label>Elemento<select data-place-select></select></label><p data-place-info class="hint" aria-live="polite"></p><div data-place-map></div><details class="configGroup" open><summary>Ajuste transversal de la calzada</summary><p class="hint">Compara el eje cian y los bordes blancos teóricos de los carriles con la ortofoto. Elige un ajuste uniforme o fija correcciones en los PK de los elementos seleccionados. En modo local se interpola entre puntos y se prolonga el valor extremo fuera de ellos. No modifica los planos esquemáticos, cálculos, ni visor de visibilidad.</p><label>Modo de edición<select data-cal-mode><option value="uniform">Uniforme · sustituye los puntos</option><option value="local">Local · PK del elemento</option></select></label><div class="two" style="align-items:end"><div><label>Corrección del eje (m)<input data-cal-offset type="number" min="-10" max="10" step="0.01" value="0"></label></div><button type="button" data-cal-apply>Aplicar ajuste</button></div><div class="buttons"><button type="button" class="secondary" data-cal-minus>−0,25 m · izquierda</button><button type="button" class="secondary" data-cal-plus>+0,25 m · derecha</button><button type="button" class="secondary" data-cal-delete>Eliminar punto actual</button><button type="button" class="secondary" data-cal-reset>Restablecer eje IGN</button></div><p data-cal-info class="hint" role="status" aria-live="polite"></p><div data-cal-points></div></details><div class="buttons"><button type="button" class="secondary" data-place-csv>CSV · todos los elementos</button><button type="button" class="secondary" data-place-json>GeoJSON · todos los elementos</button></div><p class="hint">WGS84 (longitud, latitud). Offset respecto al eje supuesto: positivo a la derecha y negativo a la izquierda según el sentido de marcha. Las posiciones se exportan como centros teóricos, con la corrección del eje y el offset total respecto al IGN. El ajuste dura hasta recalcular o cerrar esta localización. Exporta antes de salir si quieres conservarlo. No son coordenadas topográficas.</p></div>';
  const status=panel.querySelector('[data-place-status]'),controls=panel.querySelector('[data-place-controls]'),kind=panel.querySelector('[data-place-kind]'),scale=panel.querySelector('[data-place-scale]'),select=panel.querySelector('[data-place-select]'),info=panel.querySelector('[data-place-info]'),map=panel.querySelector('[data-place-map]');
- let items=null,list=[];
+ let items=null,baseItems=null,list=[],ref=null,rawLine=null,cal={uniform:0,points:[]};
+ const calMode=panel.querySelector('[data-cal-mode]'),calOffset=panel.querySelector('[data-cal-offset]'),calInfo=panel.querySelector('[data-cal-info]'),calPoints=panel.querySelector('[data-cal-points]'),calDelete=panel.querySelector('[data-cal-delete]');
  const fmt=n=>Number(n.toFixed(2)).toLocaleString('es-ES');
  const draw=()=>{
   map.replaceChildren();if(!list.length){info.textContent='Sin elementos de esta clase.';return;}
   const item=list[Number(select.value)]||list[0],detail=scale.value==='detail';
-  info.textContent=item.id+' · '+item.code+' · PK '+formatPK(item.pk)+' · '+item.side+' · offset '+fmt(item.offset)+' m · '+item.fit;
+  info.textContent=item.id+' · '+item.code+' · PK '+formatPK(item.pk)+' · '+item.side+' · offset modelo '+fmt(item.offset)+' m · corrección eje '+fmt(item.correction)+' m · '+item.fit;
+  calOffset.value=String(Number(item.correction.toFixed(2)));calDelete.disabled=!cal.points.some(p=>Math.abs(p.s-item.s)<1e-5);
   const lo=detail?Math.max(proposal.start,item.s-55):proposal.start,hi=detail?Math.min(proposal.end,item.s+55):proposal.end;
   const line=axisSlice(axis,a+dir*lo,a+dir*hi),points=list.filter(p=>p.s>=lo-1e-6&&p.s<=hi+1e-6);
-  showMap(map,[],{selected:line,other:null},null,null,false,'PNOA / IGN · naranja fino: eje IGR-RT · verde: señales · amarillo: paneles · naranja: conos · violeta: balizas. El ID identifica el elemento seleccionado.',{points,selected:item.id,padding:detail?42:160,minHeight:detail?85:300});
+  const extent=baseItems.filter(p=>p.s>=lo-1e-6&&p.s<=hi+1e-6),paths=calibrationPaths(rawLine,ref,cal,lo,hi,model.w);
+  showMap(map,[],{selected:line,other:null},null,null,false,'PNOA / IGN · naranja discontinuo: eje original · cian: centro ajustado · blanco: bordes de carriles teóricos · verde: señales · amarillo: paneles · naranja: conos · violeta: balizas.',{points,paths,extent,selected:item.id,padding:detail?65:160,minHeight:detail?85:300});
+  drawCalibrationList();
  };
  const fill=()=>{
   list=items.filter(p=>kind.value==='all'||p.kind===kind.value);select.replaceChildren();
   list.forEach((p,i)=>{const o=document.createElement('option');o.value=String(i);o.textContent=p.id+' · '+p.code+' · '+formatPK(p.pk)+' · '+p.side;select.append(o);});
   select.disabled=!list.length;draw();
  };
+ function drawCalibrationList(){
+  calPoints.replaceChildren();
+  calInfo.textContent=cal.points.length?cal.points.length+' puntos de ajuste · interpolación lineal.':'Ajuste uniforme: '+fmt(cal.uniform)+' m. El desplazamiento es cartográfico, no topográfico.';
+  for(const p of cal.points){
+   const line=document.createElement('div');line.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px;margin:4px 0';
+   const label=document.createElement('span');label.textContent='PK '+formatPK(Math.round(a+dir*p.s))+' · '+fmt(p.offset)+' m';
+   const btn=document.createElement('button');btn.type='button';btn.className='secondary';btn.textContent='Eliminar';btn.addEventListener('click',()=>updateCalibration({...cal,points:cal.points.filter(q=>q!==p)}));line.append(label,btn);calPoints.append(line);
+  }
+ }
+ function updateCalibration(next){
+  if(parentSignal.aborted||!baseItems)return;
+  try{
+   const selected=list[Number(select.value)]?.id;const nextItems=calibratedPlacement(baseItems,rawLine,ref,next);
+   cal=next;items=nextItems;list=items.filter(p=>kind.value==='all'||p.kind===kind.value);
+   const i=list.findIndex(p=>p.id===selected);if(i>=0)select.value=String(i);
+   draw();if(!list.length)drawCalibrationList();
+  }catch(e){calInfo.textContent='No se aplica: '+e.message;}
+ }
+ function applyCalibration(delta=0){
+  const item=list[Number(select.value)]||list[0];if(!item||parentSignal.aborted)return;
+  const input=Number(calOffset.value);
+  if(!calOffset.value||!calOffset.checkValidity()||!Number.isFinite(input)){calInfo.textContent='Introduce una corrección de −10 a +10 m.';return;}
+  const value=delta?Math.max(-10,Math.min(10,Number((input+delta).toFixed(2)))):input;
+  try{updateCalibration(setCalibration(cal,item.s,value,calMode.value));}catch(e){calInfo.textContent=e.message;}
+ }
+ panel.querySelector('[data-cal-apply]').addEventListener('click',()=>applyCalibration());
+ panel.querySelector('[data-cal-minus]').addEventListener('click',()=>applyCalibration(-.25));
+ panel.querySelector('[data-cal-plus]').addEventListener('click',()=>applyCalibration(.25));
+ panel.querySelector('[data-cal-reset]').addEventListener('click',()=>updateCalibration({uniform:0,points:[]}));
+ calDelete.addEventListener('click',()=>{const item=list[Number(select.value)]||list[0];if(item)updateCalibration({...cal,points:cal.points.filter(p=>Math.abs(p.s-item.s)>1e-5)});});
  function exportFile(format){
   if(parentSignal.aborted||!items)return;
   const road=proposal.road,base='senalobra-implantacion-estimada-'+road+'-'+a;
-  if(format==='csv')download(base+'.csv',placementCSV(items,road,dir),'text/csv;charset=utf-8');
-  else download(base+'.geojson',JSON.stringify(placementGeoJSON(items,road,dir),null,2),'application/geo+json');
+  if(format==='csv')download(base+'.csv',placementCSV(items,road,dir,cal),'text/csv;charset=utf-8');
+  else download(base+'.geojson',JSON.stringify(placementGeoJSON(items,road,dir,cal),null,2),'application/geo+json');
  }
  kind.addEventListener('change',fill);scale.addEventListener('change',draw);select.addEventListener('change',draw);
  panel.querySelector('[data-place-csv]').addEventListener('click',()=>exportFile('csv'));panel.querySelector('[data-place-json]').addEventListener('click',()=>exportFile('geojson'));
  panel.addEventListener('toggle',()=>{
   if(!panel.open||items||parentSignal.aborted||!panel.isConnected)return;
   try{
-   items=buildPlacement(axis,proposal,a,dir,model);
+   baseItems=buildPlacement(axis,proposal,a,dir,model);ref=pointAtPK(axis,a);rawLine=driverAxis(axis,a,dir,proposal.start,proposal.end);items=calibratedPlacement(baseItems,rawLine,ref,cal);
    status.textContent=['sign','panel','cone','baliza'].map((k,i)=>items.filter(p=>p.kind===k).length+' '+['señales','paneles','conos','balizas'][i]).join(' · ');
    controls.hidden=false;kind.value='sign';fill();
   }catch(e){items=null;controls.hidden=true;status.textContent='Implantación no disponible: '+e.message;}
@@ -1426,7 +1490,7 @@ function attachDriverView(slot,context,proposal,a,dir,model,parentSignal,saveStr
   const report=panel.querySelector('[data-export-status]');
   try{
    const raw=driverAxis(data.axis,a,dir,bounds[0],bounds[1]),recovery=curveChordRecovery(raw);
-   const payload={version:'0.10.8',road:proposal.road,pkOrigin:a,direction:dir,observerPK:Math.round(a+dir*station),observerStation:station,extent:bounds,reference:pointAtPK(data.axis,a),coordinates:'local east/north metres; s = nominal station from pkOrigin',rawAxis:raw,visualAxis:line.map(p=>({s:p.s,x:p.x,y:p.y,dx:p.dx,dy:p.dy})),recoveredIntervals:recovery.recoveredIntervals,protectedStraights:recovery.protectedStraights,suppressedTurns:recovery.suppressed,maximumSampledDeviation:line.deviation};
+   const payload={version:'0.10.9',road:proposal.road,pkOrigin:a,direction:dir,observerPK:Math.round(a+dir*station),observerStation:station,extent:bounds,reference:pointAtPK(data.axis,a),coordinates:'local east/north metres; s = nominal station from pkOrigin',rawAxis:raw,visualAxis:line.map(p=>({s:p.s,x:p.x,y:p.y,dx:p.dx,dy:p.dy})),recoveredIntervals:recovery.recoveredIntervals,protectedStraights:recovery.protectedStraights,suppressedTurns:recovery.suppressed,maximumSampledDeviation:line.deviation};
    const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob);
    const link=document.createElement('a');link.href=url;link.download='senalobra-eje-'+proposal.road+'-'+Math.round(a+dir*station)+'.json';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);
    report.textContent='Diagnóstico preparado. Incluye únicamente el eje cartográfico de este tramo, su reconstrucción y el PK del observador.';
