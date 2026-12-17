@@ -1,10 +1,35 @@
-/* SEÑALOBRA 0.9.1: localizador IGN, estimación entre hitos; no eje validado. */
+/* SEÑALOBRA 0.9.1.1: localizador IGN, estimación entre hitos; no eje validado. */
 (function(){
 'use strict';
 const API='https://www.cartociudad.es/geocoder/api/geocoder/candidates';
 const WMS='https://www.ign.es/wms-inspire/pnoa-ma';
 const norm=s=>String(s||'').trim().toUpperCase().replace(/[\u2010-\u2015]/g,'-');
-function parsePK(s){const m=/^(\d{1,4})\+(\d{3})$/.exec(s.trim());if(!m)throw Error('Formato requerido: 750+200.');return Number(m[1])*1000+Number(m[2]);}
+function normalizePKInput(value){
+ const d=String(value).replace(/\D/g,'');
+ return d.length>=4&&d.length<=7?d.slice(0,-3)+'+'+d.slice(-3):d;
+}
+function parsePK(s){const v=s.trim();if(!/^(?:\d{1,4}\+\d{3}|\d{4,7})$/.test(v))throw Error('Introduce un PK completo, por ejemplo 750200 (750+200).');const m=normalizePKInput(v).split('+');return Number(m[0])*1000+Number(m[1]);}
+function digitCaret(value,count){
+ if(count===0)return 0;
+ let n=0;for(let i=0;i<value.length;i++)if(/\d/.test(value[i])&&++n===count)return i+1;
+ return value.length;
+}
+function attachPKMask(el){
+ if(!el||el.dataset.pkMask)return;
+ el.dataset.pkMask='1';el.inputMode='numeric';el.title='Teclea los dígitos seguidos; los tres últimos son los metros. Ejemplo: 750200 → 750+200.';
+ el.setAttribute('pattern','[0-9]{1,4}\\+[0-9]{3}');
+ el.addEventListener('keydown',e=>{
+  if(el.selectionStart!==el.selectionEnd)return;
+  const pos=el.selectionStart;
+  if(e.key==='Backspace'&&el.value[pos-1]==='+')el.setSelectionRange(pos-1,pos-1);
+  if(e.key==='Delete'&&el.value[pos]==='+')el.setSelectionRange(pos+1,pos+1);
+ });
+ el.addEventListener('input',()=>{
+  const raw=el.value,at=el.selectionStart??raw.length,numberBefore=raw.slice(0,at).replace(/\D/g,'').length,formatted=normalizePKInput(raw);
+  if(raw!==formatted){el.value=formatted;const pos=digitCaret(formatted,numberBefore);try{el.setSelectionRange(pos,pos);}catch(_){}}
+ });
+ el.addEventListener('blur',()=>{el.value=normalizePKInput(el.value);});
+}
 const formatPK=m=>Math.floor(m/1000)+'+'+String(m%1000).padStart(3,'0');
 function xy(p){return [p.lng,p.lat].map(Number);}
 function dist(a,b){const r=Math.PI/180;return 6371000*Math.hypot((a.lon-b.lon)*r*Math.cos((a.lat+b.lat)/2*r),(a.lat-b.lat)*r);}
@@ -46,10 +71,11 @@ function showMap(out,pts){
 function init(){
  const form=document.querySelector('#rightMain .config form');if(!form||document.getElementById('geoSection'))return;
  const section=document.createElement('details');section.id='geoSection';section.className='configGroup';
- section.innerHTML='<summary>Localización real · PPKK (IGN)</summary><div class="hint">Sin GPS. Los hitos del IGN permiten estimar los extremos; no acreditan calzada ni visibilidad.</div><label for="geoProvince">Provincia (código INE)</label><input id="geoProvince" value="04" inputmode="numeric" maxlength="2"><label for="geoEnd">PK final de obra</label><input id="geoEnd" placeholder="750+650" inputmode="text"><div class="buttons"><button type="button" id="geoLocate">Localizar tramo</button></div><div id="geoStatus" role="status" aria-live="polite" class="status"></div><div id="geoOutput"></div>';
+ section.innerHTML='<summary>Localización real · PPKK (IGN)</summary><div class="hint">Sin GPS. Los hitos del IGN permiten estimar los extremos; no acreditan calzada ni visibilidad.</div><label for="geoProvince">Provincia (código INE)</label><input id="geoProvince" value="04" inputmode="numeric" maxlength="2"><label for="geoEnd">PK final de obra</label><input id="geoEnd" placeholder="750+650" inputmode="numeric"><div class="buttons"><button type="button" id="geoLocate">Localizar tramo</button></div><div id="geoStatus" role="status" aria-live="polite" class="status"></div><div id="geoOutput"></div>';
  const first=form.querySelector('details');if(first)first.after(section);else form.prepend(section);
  const end=section.querySelector('#geoEnd'),status=section.querySelector('#geoStatus'),out=section.querySelector('#geoOutput'),btn=section.querySelector('#geoLocate'),province=section.querySelector('#geoProvince');
  const fields=['road','pk','direction'].map(id=>document.getElementById(id));let revision=0,controller;
+ document.querySelectorAll('input').forEach(el=>{if(el===end||el===fields[1]||/^(?:sh|shoulder)?pk(?:start|end|initial|final)?$/i.test(el.id)||el.pattern==='[0-9]{1,4}\\+[0-9]{3}')attachPKMask(el);});
  function invalidate(){revision++;if(controller)controller.abort();out.replaceChildren();status.textContent='';btn.disabled=false;}
  [...fields,end,province].filter(Boolean).forEach(el=>{el.addEventListener('input',invalidate);el.addEventListener('change',invalidate);});
  btn.addEventListener('click',async()=>{
