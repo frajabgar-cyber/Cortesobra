@@ -1,4 +1,4 @@
-/* SEÑALOBRA 0.10.1: sentido automático en planos; perfil del terreno MDT05; PPKK y ámbito de señalización georreferenciado (experimental). */
+/* SEÑALOBRA 0.10.1.1: sentido automático en planos; perfil del terreno MDT05; PPKK y ámbito de señalización georreferenciado (experimental). */
 (function(){
 'use strict';
 const API='https://www.cartociudad.es/geocoder/api/geocoder/candidates';
@@ -575,10 +575,80 @@ function driverAxis(axis,a,dir,start,end){
  if(line.length<2||Math.abs(line[0].s-start)>1e-4||Math.abs(line.at(-1).s-end)>1e-4)throw Error('Eje de perspectiva incompleto.');
  return line;
 }
+// Regularización exclusiva del visor. Las estaciones y datos IGN originales no cambian.
+function regularGrid(start,end,step){
+ const n=Math.max(1,Math.ceil((end-start)/step));return Array.from({length:n+1},(_,i)=>start+(end-start)*i/n);
+}
+function localTrend(grid,index,key,radius){
+ const center=grid[index].s;
+ let W=0,X=0,Y=0,XX=0,XY=0;
+ for(let j=index;j>=0&&center-grid[j].s<radius;j--)accumulate(grid[j]);
+ for(let j=index+1;j<grid.length&&grid[j].s-center<radius;j++)accumulate(grid[j]);
+ function accumulate(p){
+  const x=p.s-center,weight=(1-Math.pow(Math.abs(x)/radius,3))**3,y=p[key];
+  W+=weight;X+=weight*x;Y+=weight*y;XX+=weight*x*x;XY+=weight*x*y;
+ }
+ const den=W*XX-X*X;
+ return den>1e-10?(Y*XX-X*XY)/den: grid[index][key];
+}
+function smoothDriverAxis(raw){
+ const grid=regularGrid(raw[0].s,raw.at(-1).s,5).map(s=>({...driverAt(raw,s),s}));
+ const line=grid.map((p,i)=>{
+  const dx=localTrend(grid,i,'x',25)-p.x,dy=localTrend(grid,i,'y',25)-p.y,L=Math.hypot(dx,dy),k=L>1.5?1.5/L:1;
+  return {s:p.s,x:p.x+dx*k,y:p.y+dy*k};
+ });
+ // Derivadas compartidas: interpolación cúbica C1 en todos los enlaces.
+ for(let i=0;i<line.length;i++){
+  const a=line[Math.max(0,i-1)],b=line[Math.min(line.length-1,i+1)],d=b.s-a.s;
+  line[i].dx=(b.x-a.x)/d;line[i].dy=(b.y-a.y)/d;
+ }
+ let deviation=0;
+ for(const s of [...regularGrid(raw[0].s,raw.at(-1).s,2),...raw.map(p=>p.s)]){
+  const p=driverAt(raw,s),q=driverAt(line,s);deviation=Math.max(deviation,Math.hypot(p.x-q.x,p.y-q.y));
+ }
+ line.deviation=deviation;
+ return line;
+}
+function hermiteValue(a,b,t,d,key,slope){
+ return (2*t*t*t-3*t*t+1)*a[key]+(t*t*t-2*t*t+t)*d*a[slope]+(-2*t*t*t+3*t*t)*b[key]+(t*t*t-t*t)*d*b[slope];
+}
+// Tendencia local y simplificación en pendientes largas, con acuerdos parabólicos.
+function smoothDriverProfile(raw){
+ const grid=regularGrid(raw[0].s,raw.at(-1).s,10).map(s=>({s,z:driverElevation(raw,s)}));
+ const trend=grid.map((p,i)=>({s:p.s,z:localTrend(grid,i,'z',90)}));
+ const keep=new Set([0,trend.length-1]);
+ function simplify(lo,hi){
+  const a=trend[lo],b=trend[hi];let worst=.5,split=-1;
+  for(let i=lo+1;i<hi;i++){
+   const p=trend[i];if(p.s-a.s<90||b.s-p.s<90)continue;
+   const z=a.z+(b.z-a.z)*(p.s-a.s)/(b.s-a.s),err=Math.abs(z-p.z);
+   if(err>worst){worst=err;split=i;}
+  }
+  if(split>=0){keep.add(split);simplify(lo,split);simplify(split,hi);}
+ }
+ simplify(0,trend.length-1);
+ const knots=[...keep].sort((a,b)=>a-b).map(i=>trend[i]),segments=[];
+ const slope=(a,b)=>(b.z-a.z)/(b.s-a.s);
+ const line=(start,end,z,g)=>{if(end-start>1e-8)segments.push({start,end,z,g,acc:0});};
+ let cursor=knots[0].s,z=knots[0].z,g=slope(knots[0],knots[1]);
+ for(let i=1;i<knots.length-1;i++){
+  const a=knots[i-1],p=knots[i],q=knots[i+1],next=slope(p,q),h=Math.min(45,(p.s-a.s)*.35,(q.s-p.s)*.35),beg=p.s-h,end=p.s+h,zb=p.z-g*h;
+  line(cursor,beg,z,g);
+  segments.push({start:beg,end,z:zb,g,acc:(next-g)/(2*h)});
+  cursor=end;z=p.z+next*h;g=next;
+ }
+ line(cursor,knots.at(-1).s,z,g);
+ const profile=segments.map(p=>({s:p.start,z:p.z}));
+ const last=segments.at(-1),d=last.end-last.start;profile.push({s:last.end,z:last.z+last.g*d+last.acc*d*d/2});
+ profile.segments=segments;profile.maxDeviation=Math.max(...raw.map(p=>Math.abs(p.z-driverElevation(profile,p.s))));profile.knots=knots.length;
+ return profile;
+}
+
 function driverAt(line,s){
  if(s<=line[0].s)return line[0];if(s>=line.at(-1).s)return line.at(-1);
  let lo=0,hi=line.length-1;while(hi-lo>1){const m=(lo+hi)>>1;if(line[m].s<=s)lo=m;else hi=m;}
  const a=line[lo],b=line[hi],t=(s-a.s)/(b.s-a.s);
+ if(Number.isFinite(a.dx)&&Number.isFinite(b.dx)){const d=b.s-a.s;return {x:hermiteValue(a,b,t,d,'x','dx'),y:hermiteValue(a,b,t,d,'y','dy'),s};}
  return {x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,s};
 }
 function driverFrame(line,s){
@@ -603,14 +673,16 @@ function driverClip(poly,near=1.5){
  }return out;
 }
 function driverMesh(line,start,end){
- const ss=[start,end,...line.filter(p=>p.s>start&&p.s<end).map(p=>p.s)];
- for(let s=start+4;s<end;s+=4)ss.push(s);
+ const ss=[start,end,...(Number.isFinite(line[0].dx)?[]:line.filter(p=>p.s>start&&p.s<end).map(p=>p.s))];
+ for(let s=Math.ceil(start/3)*3;s<end;s+=3)ss.push(s);
  return [...new Set(ss)].sort((a,b)=>a-b);
 }
 // Interpolación de cotas en estaciones nominales; no reconstruye una rasante de proyecto.
 function driverElevation(points,s){
  if(!points?.length)return 0;
  if(s<=points[0].s)return points[0].z;if(s>=points.at(-1).s)return points.at(-1).z;
+ if(points.segments){let lo=0,hi=points.segments.length-1;while(lo<hi){const m=(lo+hi)>>1;if(s>points.segments[m].end)lo=m+1;else hi=m;}const p=points.segments[lo],d=s-p.start;return p.z+p.g*d+p.acc*d*d/2;}
+
  let lo=0,hi=points.length-1;while(hi-lo>1){const mid=(lo+hi)>>1;if(points[mid].s<=s)lo=mid;else hi=mid;}
  const p=points[lo],q=points[hi];return p.z+(q.z-p.z)*(s-p.s)/(q.s-p.s);
 }
@@ -713,7 +785,7 @@ function plateBack(proj,o){
 
 function attachDriverView(slot,context,proposal,a,dir,model,parentSignal){
  const panel=document.createElement('div');
- panel.innerHTML='<p class="notice">Planta IGN IGR-RT · sección transversal del proyecto. El modo MDT05 aproxima el alzado con cotas del terreno, no de la rasante. No reproduce puentes, túneles, peraltes, obstáculos ni la calzada opuesta; no acredita visibilidad.</p><div role="status" aria-live="polite" class="hint">Preparando el eje…</div><div hidden><label>Geometría vertical<select data-relief><option value="flat">Horizontal</option><option value="mdt">Perfil del terreno MDT05</option></select></label><p class="hint" data-relief-status role="status" aria-live="polite"></p><div class="view"><canvas width="960" height="540" style="display:block;width:100%;height:auto" role="img" aria-label="Perspectiva del conductor sobre las curvas de la carretera"></canvas></div><p class="muted" data-position style="margin:6px 0"></p><div class="nextSign" data-next></div><p class="hint" data-angle style="margin:5px 0"></p><label>Posición del observador<input type="range" step="1"></label><div class="buttons jump"><button type="button" class="secondary" data-jump="0">Aproximación</button><button type="button" class="secondary" data-jump="1">Cierre</button><button type="button" class="secondary" data-jump="2">Obra</button><button type="button" class="secondary" data-jump="3">Salida</button></div><div class="two"><div><label>Carril inicial<select><option value="left">Izquierdo</option><option value="right">Derecho · cambio ilustrativo</option></select></label></div><div><label>Altura de ojos<select><option value="1.2">1,20 m</option><option value="1.6" selected>1,60 m</option><option value="2.5">2,50 m</option></select></label></div><div><label>Campo visual<select><option value="55">55°</option><option value="74" selected>74°</option><option value="90">90°</option></select></label></div><div><label>Posición de cámara (m)<input type="number" step="1"></label></div></div><p class="hint">Estaciones nominales relativas al inicio de obra. Las placas de señales y paneles se dibujan transversales a la tangente local del eje; su cara se deforma en perspectiva. Los márgenes, alturas y dimensiones son los del esquema, no mediciones reales. En modo MDT05, la ocultación por la franja modelada es solo gráfica y aproximada. No se simulan obstáculos laterales ni la rasante real.</p></div>';
+ panel.innerHTML='<p class="notice">Eje IGN IGR-RT suavizado para el visor · sección transversal del proyecto. El modo MDT05 aproxima el alzado mediante pendientes uniformes y acuerdos suavizados; no es la rasante medida. No reproduce puentes, túneles, peraltes, obstáculos ni la calzada opuesta; no acredita visibilidad.</p><div role="status" aria-live="polite" class="hint">Preparando el eje…</div><div hidden><label>Geometría vertical<select data-relief><option value="flat">Horizontal</option><option value="mdt">Rasante visual suavizada · MDT05</option></select></label><p class="hint" data-relief-status role="status" aria-live="polite"></p><div class="view"><canvas width="960" height="540" style="display:block;width:100%;height:auto" role="img" aria-label="Perspectiva del conductor sobre las curvas de la carretera"></canvas></div><p class="muted" data-position style="margin:6px 0"></p><div class="nextSign" data-next></div><p class="hint" data-angle style="margin:5px 0"></p><label>Posición del observador<input type="range" step="1"></label><div class="buttons jump"><button type="button" class="secondary" data-jump="0">Aproximación</button><button type="button" class="secondary" data-jump="1">Cierre</button><button type="button" class="secondary" data-jump="2">Obra</button><button type="button" class="secondary" data-jump="3">Salida</button></div><div class="two"><div><label>Carril inicial<select><option value="left">Izquierdo</option><option value="right">Derecho · cambio ilustrativo</option></select></label></div><div><label>Altura de ojos<select><option value="1.2">1,20 m</option><option value="1.6" selected>1,60 m</option><option value="2.5">2,50 m</option></select></label></div><div><label>Campo visual<select><option value="55">55°</option><option value="74" selected>74°</option><option value="90">90°</option></select></label></div><div><label>Posición de cámara (m)<input type="number" step="1"></label></div></div><p class="hint">Estaciones nominales relativas al inicio de obra. Las placas de señales y paneles se dibujan transversales a la tangente local del eje; su cara se deforma en perspectiva. Los márgenes, alturas y dimensiones son los del esquema, no mediciones reales. En modo MDT05, la ocultación por la franja modelada es solo gráfica y aproximada. No se simulan obstáculos laterales ni la rasante real.</p></div>';
  const status=panel.querySelector('[role=status]'),controls=status.nextElementSibling,canvas=panel.querySelector('canvas'),ctx=canvas.getContext('2d'),slider=panel.querySelector('input[type=range]'),position=panel.querySelector('input[type=number]'),[relief,lane,eye,fov]=panel.querySelectorAll('select'),reliefStatus=panel.querySelector('[data-relief-status]');
  slot.replaceChildren(panel);
  let line,min,max,ready=false,scheduled=false,objects=[],bounds,g,data,profile=null,profileStep=0,loadingProfile=false;
@@ -727,7 +799,7 @@ function attachDriverView(slot,context,proposal,a,dir,model,parentSignal){
  [lane,eye,fov].forEach(e=>e.addEventListener('change',request));
  relief.addEventListener('change',async()=>{
   if(relief.value==='flat'){request();return;}
-  if(profile){reliefStatus.textContent='MDT05 · paso nominal '+profileStep+' m, más estaciones y límites; sin exageración vertical.';request();return;}
+  if(profile){reliefStatus.textContent='Alzado visual regularizado a partir de MDT05 · paso de origen '+profileStep+' m · mayor diferencia en muestras '+profile.maxDeviation.toFixed(1)+' m. El análisis longitudinal conserva las cotas originales.';request();return;}
   if(loadingProfile||!ready||parentSignal.aborted)return;
   loadingProfile=true;relief.disabled=true;
   const c=new AbortController(),cancel=()=>c.abort();parentSignal.addEventListener('abort',cancel,{once:true});const timer=setTimeout(cancel,90000);
@@ -736,7 +808,7 @@ function attachDriverView(slot,context,proposal,a,dir,model,parentSignal){
    reliefStatus.textContent='Consultando '+samples.length+' cotas MDT05…';
    const points=await loadTerrain(samples,c.signal,(n,total)=>{if(panel.isConnected)reliefStatus.textContent='MDT05: '+n+'/'+total+' cotas.';});
    if(parentSignal.aborted||!panel.isConnected)return;
-   profile=points;profileStep=step;reliefStatus.textContent='MDT05 · paso nominal '+step+' m, más estaciones y límites; sin exageración vertical.';
+   profile=smoothDriverProfile(points);profileStep=step;reliefStatus.textContent='Alzado visual regularizado a partir de MDT05 · paso de origen '+step+' m · mayor diferencia en muestras '+profile.maxDeviation.toFixed(1)+' m. El análisis longitudinal conserva las cotas originales.';
   }catch(e){if(!parentSignal.aborted&&panel.isConnected){relief.value='flat';reliefStatus.textContent='No se obtuvo el perfil MDT05. Se mantiene la vista horizontal; vuelve a seleccionar MDT05 para reintentar.';}}
   finally{clearTimeout(timer);parentSignal.removeEventListener('abort',cancel);loadingProfile=false;relief.disabled=false;request();}
  });
@@ -745,7 +817,7 @@ function attachDriverView(slot,context,proposal,a,dir,model,parentSignal){
  function draw(){
   const m=model,s=Number(slider.value),t=Math.max(0,Math.min(1,(s-m.start)/m.taper)),cameraX=m.w/2+(lane.value==='right'?m.w*(1-t*t*(3-2*t)):0);
   const terrain=relief.value==='mdt'?profile:null,f=W/(2*Math.tan(Number(fov.value)*Math.PI/360)),proj=driverProjector(line,s,cameraX,Number(eye.value),f,W,H,m.w,terrain),start=Math.max(bounds[0],s-10),end=Math.min(bounds[1],s+850);
-  const mesh=driverMesh(line,start,end),poly=(pts,color)=>{const clipped=driverClip(pts);if(clipped.length<3)return;ctx.beginPath();clipped.forEach((p,i)=>{const q=proj.screen(p);i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]);});ctx.closePath();ctx.fillStyle=color;ctx.fill();};
+  const poly=(pts,color)=>{const clipped=driverClip(pts);if(clipped.length<3)return;ctx.beginPath();clipped.forEach((p,i)=>{const q=proj.screen(p);i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]);});ctx.closePath();ctx.fillStyle=color;ctx.fill();};
   const face=(a,b,l,r,color,z=0)=>poly([proj.frame(a,l,z),proj.frame(b,l,z),proj.frame(b,r,z),proj.frame(a,r,z)],color);
   const segment=(a,x,z,b,y,h,color,width)=>{const pts=[proj.frame(a,x,z),proj.frame(b,y,h)];const clipped=driverClip(pts);if(clipped.length<2)return;const p=proj.screen(clipped[0]),q=proj.screen(clipped[1]);ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(q[0],q[1]);ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();};
   const horizon=Math.max(0,Math.min(H,H*.43+f*Math.tan(proj.pitch)));const sky=ctx.createLinearGradient(0,0,0,Math.max(1,horizon));sky.addColorStop(0,'#83afd0');sky.addColorStop(1,'#e1e9ed');ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);ctx.fillStyle='#b9b19a';ctx.fillRect(0,horizon,W,H-horizon);
@@ -772,49 +844,31 @@ function attachDriverView(slot,context,proposal,a,dir,model,parentSignal){
    }else{const im=sprite(o.key,o.value);if(im.complete&&im.naturalWidth)ctx.drawImage(im,mid[0]-o.w*scale/2,mid[1]-o.h*scale/2,o.w*scale,o.h*scale);}
 
   }
-  if(terrain){
-   const workMarks=workMarkSegments(m),ss=reliefMesh(line,terrain,start,end,m);
+  {
+   const workMarks=workMarkSegments(m),ss=reliefMesh(line,terrain||[],start,end,m);
    const entries=reliefPaintOrder(ss,objects,proj,m.w,start,end);
    // Franja transversal teórica, a la misma cota que el eje. No es el terreno lateral.
    const verge=Math.max(0,Number(m.signConfig.verge)||0),outer=2*m.w+g.o+verge,inner=-g.i-Math.max(0,g.d/2||0);
    for(const e of entries){
     if(e.kind==='object'){paintObject(e.o);continue;}
     const a=e.a,b=e.b,mid=(a+b)/2;
-    face(a,b,inner,outer,'#a8a38e');
-    face(a,b,-g.i,2*m.w+g.o,'#74787b');face(a,b,0,2*m.w,'#50585d');
+    // Solape mínimo de superficies adyacentes para evitar líneas claras de antialias.
+    const aa=Math.max(start,a-.12),bb=Math.min(end,b+.12);
+    if(terrain)face(aa,bb,inner,outer,'#a8a38e');
+    face(aa,bb,-g.i,2*m.w+g.o,'#74787b');face(aa,bb,0,2*m.w,'#50585d');
     if(mid>=0&&mid<m.len)face(a,b,m.w,2*m.w,'#68665f');
-    for(const x of [0,2*m.w])face(a,b,x-.065,x+.065,'#f2f1e9',.008);
+    for(const x of [0,2*m.w])face(aa,bb,x-.065,x+.065,'#f2f1e9',.008);
     const dash=((mid%18)+18)%18<10;
     if(dash&&(m.workMark==='none'||mid<m.start||mid>=m.len+m.recovery))face(a,b,m.w-.06,m.w+.06,'#f2f1e9',.009);
     for(const q of workMarks){if(mid<q.a||mid>=q.b)continue;const at=s=>q.x0+(q.x1-q.x0)*(s-q.a)/(q.b-q.a),d=m.workMarkWidth/2;
      poly([proj.frame(a,at(a)-d,.01),proj.frame(b,at(b)-d,.01),proj.frame(b,at(b)+d,.01),proj.frame(a,at(a)+d,.01)],markingColor(m));
     }
    }
-  }else{
-  // Suelo plano; solo la calzada localizada, sin inventar el trazado de la opuesta.
-  for(let i=mesh.length-1;i>0;i--){
-   const a=mesh[i-1],b=mesh[i];if(b-a<1e-6)continue;
-   face(a,b,-g.i,2*m.w+g.o,'#74787b');face(a,b,0,2*m.w,'#50585d');
-   if(a<m.len&&b>0)face(Math.max(0,a),Math.min(m.len,b),m.w,2*m.w,'#68665f');
   }
-  for(const x of [0,2*m.w])for(let i=1;i<mesh.length;i++)face(mesh[i-1],mesh[i],x-.065,x+.065,'#f2f1e9');
-  for(let a=Math.floor(start/18)*18;a<end;a+=18){
-   const b=Math.min(end,a+10),l=Math.max(start,a);if(b<=l)continue;
-   if(m.workMark==='none')face(l,b,m.w-.06,m.w+.06,'#f2f1e9');
-   else{if(l<m.start)face(l,Math.min(b,m.start),m.w-.06,m.w+.06,'#f2f1e9');if(b>m.len+m.recovery)face(Math.max(l,m.len+m.recovery),b,m.w-.06,m.w+.06,'#f2f1e9');}
-  }
-  for(const q of workMarkSegments(m)){
-   const a=Math.max(start,q.a),b=Math.min(end,q.b);if(b<=a)continue;const at=s=>q.x0+(q.x1-q.x0)*(s-q.a)/(q.b-q.a),ss=driverMesh(line,a,b),d=m.workMarkWidth/2;
-   for(let i=1;i<ss.length;i++){const x=ss[i-1],y=ss[i];poly([proj.frame(x,at(x)-d),proj.frame(y,at(y)-d),proj.frame(y,at(y)+d),proj.frame(x,at(x)+d)],markingColor(m));}
-  }
-
-   const visible=objects.filter(o=>o.s>=start&&o.s<=end).map(o=>({o,p:proj.frame(o.s,o.x)})).filter(({p})=>p.d>1.5).sort((a,b)=>b.p.d-a.p.d);
-   for(const {o} of visible)paintObject(o);
-  }
-  ctx.fillStyle='#142c42';ctx.fillRect(0,0,W,36);ctx.fillStyle='white';ctx.font='bold 14px system-ui';ctx.textAlign='left';ctx.fillText(terrain?'PLANTA REAL · ALZADO MDT05 · ENSAYO':'PLANTA REAL · RASANTE HORIZONTAL · ENSAYO',12,23);
+  ctx.fillStyle='#142c42';ctx.fillRect(0,0,W,36);ctx.fillStyle='white';ctx.font='bold 14px system-ui';ctx.textAlign='left';ctx.fillText(terrain?'EJE IGN · ALZADO REGULARIZADO · ENSAYO':'EJE IGN SUAVIZADO · RASANTE HORIZONTAL',12,23);
   ctx.textAlign='right';ctx.fillText(proposal.road+' · '+formatPK(Math.round(a+dir*s)),W-12,23);
   const phase=s<m.start?'Aproximación':s<m.end?'Transición':s<0?'Resguardo':s<m.len?'Obra':s<m.len+m.recovery?'Recuperación':'Salida';
-  panel.querySelector('[data-position]').textContent=phase+' · PK '+formatPK(Math.round(a+dir*s))+' · Estación '+s+' m'+(terrain?' · Cota MDT '+driverElevation(terrain,s).toFixed(1)+' m · Pendiente terreno '+(proj.grade*100).toFixed(1)+' %':'');
+  panel.querySelector('[data-position]').textContent=phase+' · PK '+formatPK(Math.round(a+dir*s))+' · Estación '+s+' m'+(terrain?' · Cota visual '+driverElevation(terrain,s).toFixed(1)+' m · Pendiente visual '+(proj.grade*100).toFixed(1)+' %':'');
   const next=proposal.items.find(x=>x.label.startsWith('S')&&x.s>=s);panel.querySelector('[data-next]').textContent=next?'Próxima señal: '+next.name+' · '+Math.round(next.s-s)+' m nominales (no distancia de percepción)':'No quedan señales verticales por delante.';
   const nextPanel=proposal.items.find(x=>x.label.startsWith('P')&&x.s>=s);
   const ang=o=>{const v=plateIncidence(line,proj.observer,m.w,o);return Math.round(v.angle)+'°'+(v.front?'':' (reverso)');};
@@ -830,7 +884,7 @@ function attachDriverView(slot,context,proposal,a,dir,model,parentSignal){
    data=await context();if(parentSignal.aborted||!panel.isConnected)return;
    const edge=dir===1?(data.axis.pieces.at(-1).km+1)*1000:data.axis.pieces[0].km*1000;
    const start=Math.max(data.proposal.start,proposal.start-250),end=Math.min(proposal.end+100,(edge-a)*dir);
-   line=driverAxis(data.axis,a,dir,start,end);bounds=[start,end];
+   line=smoothDriverAxis(driverAxis(data.axis,a,dir,start,end));bounds=[start,end];
    min=Math.ceil(start);max=Math.floor(end-3);if(max<=min)throw Error('Eje demasiado corto.');
    slider.min=position.min=String(min);slider.max=position.max=String(max);
    g=roadGeometry(model);
@@ -838,7 +892,7 @@ function attachDriverView(slot,context,proposal,a,dir,model,parentSignal){
    const ps=panelSpec(model);model.panels.forEach((q,i)=>objects.push({s:q.s,x:q.x,key:ps.key,w:ps.width,h:ps.height,base:model.panelHeight,k:'panel',label:'P'+String(i+1).padStart(2,'0')}));
    for(const q of allCones(model))objects.push({s:q.s,x:q.x,key:'cone',w:model.coneBase,h:dimTable[model.category].cone,base:0,k:'cone'});
    if(model.longType!=='pending')for(const q of model.longs){const [w,h]=dims(model.longType,model.category);objects.push({s:q.s,x:q.x,key:model.longType,w,h,base:0,k:'baliza'});}
-   status.textContent='Eje disponible: PK '+formatPK(Math.round(a+dir*start))+' → '+formatPK(Math.round(a+dir*end))+'. '+data.warning;
+   status.textContent='Eje disponible: PK '+formatPK(Math.round(a+dir*start))+' → '+formatPK(Math.round(a+dir*end))+'. Suavizado visual del eje: diferencia máxima muestreada '+line.deviation.toFixed(1)+' m. '+data.warning;
    ready=true;controls.hidden=false;put(Math.max(min,Math.ceil(proposal.start-150)));
   }catch(e){if(!parentSignal.aborted&&panel.isConnected)status.textContent='Vista geométrica no disponible: '+e.message;}
  })();
