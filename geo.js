@@ -1,4 +1,4 @@
-/* SEÑALOBRA 0.9.2: eje vectorial experimental IGR-RT y localización IGN. */
+/* SEÑALOBRA 0.9.3: ámbito de señalización georreferenciado (experimental). */
 (function(){
 'use strict';
 const API='https://www.cartociudad.es/geocoder/api/geocoder/candidates';
@@ -111,13 +111,49 @@ async function reconstruct(entries,dir,a,b,signal){
  let other=null;try{other=routeBetween(rs,identify(ms,x,-dir),identify(ms,y,-dir));}catch(_){}
  const low=Math.max(Math.min(a,b),x.km*1000),high=Math.min(Math.max(a,b),y.km*1000);
  function trim(line){const s=along(line),len=s.at(-1);return cut(line,s,len*(low/1000-x.km),len*(high/1000-x.km));}
- return {selected:trim(selected),other:other?trim(other):null};
+ return {selected:trim(selected),other:other?trim(other):null,km:x.km,full:selected};
  }));
  function combine(key){const lines=intervals.map(v=>v[key]);if(lines.some(v=>!v))return null;for(let i=1;i<lines.length;i++)if(dist(lines[i-1].at(-1),lines[i][0])>2)throw Error('Discontinuidad entre ejes kilométricos.');const line=lines.flatMap((v,i)=>i?v.slice(1):v);return dir===1?line:line.reverse();}
  const selected=combine('selected');let other=null;try{other=combine('other');}catch(_){}
- return {selected,other,length:along(selected).at(-1)};
+ return {selected,other,length:along(selected).at(-1),pieces:intervals};
 }
-function showMap(out,pts,axis){
+// Calibración independiente en cada intervalo de PK, también en sentido decreciente.
+function axisSlice(axis,a,b){
+ const lo=Math.min(a,b),hi=Math.max(a,b),lines=[];
+ for(const q of axis.pieces){
+  const k=q.km*1000,l=Math.max(lo,k),h=Math.min(hi,k+1000);
+  if(l>h)continue;
+  const ss=along(q.full),L=ss.at(-1);
+  lines.push(cut(q.full,ss,L*(l-k)/1000,L*(h-k)/1000));
+ }
+ if(!lines.length||lo<axis.pieces[0].km*1000||hi>(axis.pieces.at(-1).km+1)*1000)throw Error('PK fuera del eje reconstruido.');
+ const line=lines.flatMap((v,i)=>i?v.slice(1):v);
+ return a<=b?line:line.reverse();
+}
+function pointAtPK(axis,m){return axisSlice(axis,m,m)[0];}
+function proposalData(model){
+ if(!model||!Array.isArray(model.rows)||!Array.isArray(model.panels))return null;
+ const items=[...model.rows.map((r,i)=>({s:r.s,label:'S'+String(i+1).padStart(2,'0'),name:catalog[r.key][0]+(r.value?' · '+r.value:'')+(r.qty===2?' · 2 márgenes':'' )})),
+ ...model.panels.map((r,i)=>({s:r.s,label:'P'+String(i+1).padStart(2,'0'),name:model.panelCode}))].sort((a,b)=>a.s-b.s);
+ const stages=[['Preseñalización',Math.min(model.start,...items.map(x=>x.s)),model.start,'#facc15'],['Transición',model.start,model.end,'#f97316'],['Resguardo',model.end,0,'#fb923c'],['Obra',0,model.len,'#ef4444'],['Recuperación',model.len,Math.max(model.len+model.recovery,...items.map(x=>x.s)),'#22c55e']].filter(v=>v[2]>v[1]);
+ const start=Math.min(model.start,0,...items.map(x=>x.s)),end=Math.max(model.len+model.recovery,...items.map(x=>x.s));
+ if(![start,end,...items.map(x=>x.s),...stages.flatMap(v=>v.slice(1,3))].every(Number.isFinite)||start>=end)return null;
+ return {road:norm(model.road),pk:model.pk,dir:model.dir,len:model.len,items,stages,start,end};
+}
+function activeProposal(){
+ try{return document.getElementById('output').classList.contains('hidden')?null:proposalData(M);}catch(_){return null;}
+}
+function projectProposal(axis,proposal,a,dir){
+ const pk=s=>a+dir*s;
+ const groups=new Map();
+ for(const x of proposal.items){
+  if(!groups.has(x.s))groups.set(x.s,[]);
+  groups.get(x.s).push(x);
+ }
+ return {stages:proposal.stages.map(([label,l,h,color])=>({label,color,line:axisSlice(axis,pk(l),pk(h))})),
+  markers:[...groups].map(([s,items],i)=>({s,pk:Math.round(pk(s)),items,number:i+1,...pointAtPK(axis,pk(s))}))};
+}
+function showMap(out,pts,axis,plan){
  const merc=p=>({x:p.lon*20037508.34/180,y:Math.log(Math.tan(Math.PI/4+p.lat*Math.PI/360))*20037508.34/Math.PI});
  const p=pts.map(merc),all=[...pts,...(axis?.selected||[]),...(axis?.other||[])].map(merc),xs=all.map(v=>v.x),ys=all.map(v=>v.y),cx=(Math.min(...xs)+Math.max(...xs))/2,cy=(Math.min(...ys)+Math.max(...ys))/2;
  const h=Math.max(300,Math.max(...ys)-Math.min(...ys)+200,(Math.max(...xs)-Math.min(...xs)+200)/1.5),w=h*1.5;
@@ -127,45 +163,92 @@ function showMap(out,pts,axis){
  const imageURL=WMS+'?'+new URLSearchParams({SERVICE:'WMS',VERSION:'1.1.1',REQUEST:'GetMap',LAYERS:'OI.OrthoimageCoverage',STYLES:'',SRS:'EPSG:3857',BBOX:[left,bottom,left+w,top].join(','),WIDTH:'900',HEIGHT:'600',FORMAT:'image/jpeg'});
  map.append(img);
  const overlay=document.createElement('div');overlay.style.cssText='position:absolute;inset:0;pointer-events:none';
- if(axis){const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 900 600');svg.style.cssText='position:absolute;width:100%;height:100%;inset:0';svg.setAttribute('aria-label','Ejes de la carretera');for(const [line,color,width] of [[axis.other,'#38bdf8',4],[axis.selected,'#ffb000',6]]){if(!line)continue;const path=document.createElementNS(ns,'polyline');path.setAttribute('points',line.map(merc).map(v=>((v.x-left)/w*900).toFixed(2)+','+((top-v.y)/h*600).toFixed(2)).join(' '));path.setAttribute('fill','none');path.setAttribute('stroke',color);path.setAttribute('stroke-width',width);path.setAttribute('stroke-linecap','round');path.setAttribute('stroke-linejoin','round');svg.append(path);}overlay.append(svg);}
- p.forEach((v,i)=>{const dot=document.createElement('span');dot.textContent=i?'F':'I';dot.style.cssText='position:absolute;transform:translate(-50%,-50%);background:#173e62;color:white;border:2px solid white;border-radius:50%;width:26px;height:26px;display:grid;place-items:center;font-weight:bold;box-shadow:0 1px 5px #0008;left:'+((v.x-left)/w*100)+'%;top:'+((top-v.y)/h*100)+'%';overlay.append(dot);});
+ if(axis){const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 900 600');svg.style.cssText='position:absolute;width:100%;height:100%;inset:0';svg.setAttribute('aria-label','Ejes de la carretera');for(const [line,color,width] of [[axis.other,'#38bdf8',4],[axis.selected,'#ffb000',6],...(plan?.stages||[]).map(t=>[t.line,t.color,7])]){if(!line)continue;const path=document.createElementNS(ns,'polyline');path.setAttribute('points',line.map(merc).map(v=>((v.x-left)/w*900).toFixed(2)+','+((top-v.y)/h*600).toFixed(2)).join(' '));path.setAttribute('fill','none');path.setAttribute('stroke',color);path.setAttribute('stroke-width',width);path.setAttribute('stroke-linecap','round');path.setAttribute('stroke-linejoin','round');svg.append(path);}overlay.append(svg);}
+ if(plan){for(const m of plan.markers){const v=merc(m),dot=document.createElement('span');dot.textContent=String(m.number);dot.title=m.items.map(x=>x.label+' '+x.name).join(' / ');dot.style.cssText='position:absolute;transform:translate(-50%,-50%);background:#fff;color:#172c42;border:1.5px solid #172c42;border-radius:50%;min-width:18px;height:18px;display:grid;place-items:center;font-size:10px;font-weight:bold;box-shadow:0 1px 3px #0008;left:'+((v.x-left)/w*100)+'%;top:'+((top-v.y)/h*100)+'%';overlay.append(dot);}}
+ p.forEach((v,i)=>{const dot=document.createElement('span');dot.textContent=i?'F':'I';dot.style.cssText='position:absolute;transform:translate(-50%,-90%);background:#173e62;color:white;border:2px solid white;border-radius:50%;width:26px;height:26px;display:grid;place-items:center;font-weight:bold;box-shadow:0 1px 5px #0008;left:'+((v.x-left)/w*100)+'%;top:'+((top-v.y)/h*100)+'%';overlay.append(dot);});
  map.append(overlay);img.onerror=()=>{img.style.visibility='hidden';const note=document.createElement('span');note.textContent='PNOA no disponible';note.style.cssText='position:absolute;top:3px;left:5px;color:#142c42;background:white;padding:3px;font-size:12px';map.append(note);};img.src=imageURL;
- out.append(map);const attr=document.createElement('small');attr.textContent=axis?'PNOA / IGN · naranja: calzada seleccionada · azul: calzada opuesta (si disponible) · I/F: inicio y final.':'PNOA / IGN · I/F: extremos aproximados, sin eje acreditado.';attr.className='hint';out.append(attr);
+ out.append(map);const attr=document.createElement('small');attr.textContent=plan?'PNOA / IGN · azul: calzada opuesta (si disponible) · I/F: inicio y fin de obra · números: estaciones longitudinales (no márgenes).':axis?'PNOA / IGN · naranja: calzada seleccionada · azul: calzada opuesta (si disponible) · I/F: inicio y final.':'PNOA / IGN · I/F: extremos aproximados, sin eje acreditado.';attr.className='hint';out.append(attr);
+}
+function renderProposal(out,plan){
+ const legend=document.createElement('div');legend.style.cssText='display:flex;flex-wrap:wrap;gap:6px 12px;margin:6px 0;font-size:12px';
+ for(const stage of plan.stages){const item=document.createElement('span');const sw=document.createElement('i');sw.style.cssText='display:inline-block;width:12px;height:9px;margin-right:4px;background:'+stage.color+';border:1px solid #64748b';item.append(sw,stage.label);legend.append(item);}out.append(legend);
+ const details=document.createElement('details');details.className='configGroup';const summary=document.createElement('summary');summary.textContent='PPKK de señales y paneles ('+plan.markers.length+' estaciones)';details.append(summary);
+ const wrap=document.createElement('div');wrap.style.overflowX='auto';const table=document.createElement('table');
+ const head=document.createElement('thead'),hr=document.createElement('tr');for(const v of ['N.º','Elemento','Estación (m)','PK estimado']){const th=document.createElement('th');th.textContent=v;hr.append(th);}head.append(hr);table.append(head);
+ const body=document.createElement('tbody');for(const m of plan.markers){const tr=document.createElement('tr');for(const v of [m.number,m.items.map(x=>x.label+' '+x.name).join(' / '),Number(m.s.toFixed(2)),formatPK(m.pk)]){const td=document.createElement('td');td.textContent=v;tr.append(td);}body.append(tr);}table.append(body);wrap.append(table);details.append(wrap);out.append(details);
 }
 function init(){
  const form=document.querySelector('#rightMain .config form');if(!form||document.getElementById('geoSection'))return;
  const section=document.createElement('details');section.id='geoSection';section.className='configGroup';
- section.innerHTML='<summary>Localización real · PPKK (IGN)</summary><div class="hint">Sin GPS. Eje vectorial experimental para autovías y autopistas. No acredita la visibilidad.</div><label for="geoProvince">Provincia (código INE)</label><input id="geoProvince" value="04" inputmode="numeric" maxlength="2"><label for="geoEnd">PK final de obra</label><input id="geoEnd" placeholder="750+650" inputmode="numeric"><div class="buttons"><button type="button" id="geoLocate">Localizar tramo</button></div><div id="geoStatus" role="status" aria-live="polite" class="status"></div><div id="geoOutput"></div>';
+ section.innerHTML='<summary>Localización real · PPKK (IGN)</summary><div class="hint">Sin GPS · ámbito de señalización del cierre derecho (3.5.2). El PK final ajusta la longitud de obra del esquema.</div><label for="geoProvince">Provincia (código INE)</label><input id="geoProvince" value="04" inputmode="numeric" maxlength="2"><label for="geoEnd">PK final de obra</label><input id="geoEnd" placeholder="750+650" inputmode="numeric"><div class="buttons"><button type="button" id="geoLocate">Generar y localizar</button></div><div id="geoStatus" role="status" aria-live="polite" class="status"></div>';
  const first=form.querySelector('details');if(first)first.after(section);else form.prepend(section);
- const end=section.querySelector('#geoEnd'),status=section.querySelector('#geoStatus'),out=section.querySelector('#geoOutput'),btn=section.querySelector('#geoLocate'),province=section.querySelector('#geoProvince');
- const fields=['road','pk','direction'].map(id=>document.getElementById(id));let revision=0,controller;
+ const mapBox=document.createElement('details');mapBox.className='configGroup no-print';mapBox.hidden=true;mapBox.style.cssText='margin:10px 0';mapBox.innerHTML='<summary>Mapa real · ámbito de señalización</summary><div id="geoOutput"></div>';
+ const output=document.getElementById('output');output.before(mapBox);
+ const end=section.querySelector('#geoEnd'),status=section.querySelector('#geoStatus'),out=mapBox.querySelector('#geoOutput'),btn=section.querySelector('#geoLocate'),province=section.querySelector('#geoProvince'),length=document.getElementById('length');
+ const fields=['road','pk','direction'].map(id=>document.getElementById(id));let revision=0,controller,signature=null;
  document.querySelectorAll('input').forEach(el=>{if(el===end||el===fields[1]||/^(?:sh|shoulder)?pk(?:start|end|initial|final)?$/i.test(el.id)||el.pattern==='[0-9]{1,4}\\+[0-9]{3}')attachPKMask(el);});
- function invalidate(){revision++;if(controller)controller.abort();out.replaceChildren();status.textContent='';btn.disabled=false;}
- [...fields,end,province].filter(Boolean).forEach(el=>{el.addEventListener('input',invalidate);el.addEventListener('change',invalidate);});
+ function invalidate(message=''){revision++;if(controller)controller.abort();out.replaceChildren();mapBox.hidden=true;status.textContent=message;btn.disabled=false;signature=null;}
+ // Los campos cartográficos no modifican por sí solos el modelo de señalización.
+ section.addEventListener('input',e=>{e.stopPropagation();invalidate();});
+ section.addEventListener('change',e=>{e.stopPropagation();invalidate();});
+ form.addEventListener('input',()=>invalidate());
+ form.addEventListener('change',()=>invalidate());
+ form.addEventListener('reset',()=>{end.value='';invalidate();});
+ const monitor=()=>{if(signature!==null&&JSON.stringify(activeProposal())!==signature)invalidate('Propuesta modificada · vuelve a localizar el ámbito.');};
+ const observer=new MutationObserver(monitor);
+ for(const id of ['signLocations','panelTable']){const el=document.getElementById(id);if(el)observer.observe(el,{childList:true,subtree:true,characterData:true});}
+ observer.observe(output,{attributes:true,attributeFilter:['class']});
  btn.addEventListener('click',async()=>{
- invalidate();const rev=revision;btn.disabled=true;const c=new AbortController();controller=c;const timer=setTimeout(()=>c.abort(),45000);
+ invalidate();const rev=revision;btn.disabled=true;const c=new AbortController();controller=c;const timer=setTimeout(()=>c.abort(),75000);
  try{
- const road=norm(fields[0].value),a=parsePK(fields[1].value),b=parsePK(end.value),dir=Number(fields[2].value),raw=province.value.trim(),code=raw.padStart(2,'0');
+ const road=norm(fields[0].value),a=parsePK(fields[1].value),dir=Number(fields[2].value),raw=province.value.trim(),code=raw.padStart(2,'0');
  if(!/^[A-Z0-9-]{1,20}$/.test(road))throw Error('Carretera inválida.');
  if(!/^\d{1,2}$/.test(raw)||Number(raw)<1||Number(raw)>52)throw Error('Código INE inválido.');
- if(![1,-1].includes(dir)||(b-a)*dir<=0)throw Error('El PK final debe avanzar en el sentido seleccionado.');
- if(Math.abs(b-a)>5000)throw Error('Longitud superior a 5 km: revisa los PPKK.');
- status.textContent='Consultando hitos oficiales del IGN…';
- const low=Math.floor(Math.min(a,b)/1000),high=Math.ceil(Math.max(a,b)/1000),kms=Array.from({length:high-low+1},(_,i)=>low+i);
- const entries=await Promise.all(kms.map(k=>query(road,k,code,c.signal)));
- if(rev!==revision)return;
+ if(![1,-1].includes(dir))throw Error('Sentido inválido.');
+ if(document.getElementById('case').value!=='right')throw Error('Mapa disponible por ahora para cierre de carril derecho (3.5.2).');
+ const b=end.value.trim()?parsePK(end.value):a+dir*Number(length.value),len=(b-a)*dir;
+ if(!Number.isInteger(b)||b<0||b>9999999||!Number.isInteger(len)||len<10||len>5000)throw Error('El PK final debe avanzar en el sentido seleccionado y delimitar entre 10 y 5000 m de obra.');
+ end.value=formatPK(b);
+ let proposal=activeProposal();
+ if(!proposal||proposal.road!==road||proposal.pk!==fields[1].value||proposal.dir!==dir||proposal.len!==len||Number(length.value)!==len){
+  length.value=String(len);build();proposal=activeProposal();
+ }
+ if(!proposal||proposal.road!==road||proposal.pk!==fields[1].value||proposal.dir!==dir||proposal.len!==len)throw Error('No hay una propuesta válida de cierre derecho. Consulta los avisos del cálculo.');
+ signature=JSON.stringify(proposal);
+ const bounds=[a+dir*proposal.start,a+dir*proposal.end];
+ if(Math.min(...bounds)<0||Math.max(...bounds)>9999999)throw Error('Parte de la señalización queda fuera del rango de PPKK.');
+ const entriesCache=new Map();
+ async function getEntries(x,y){
+  const low=Math.floor(Math.min(x,y)/1000),high=Math.ceil(Math.max(x,y)/1000),kms=Array.from({length:high-low+1},(_,i)=>low+i);
+  if(kms.length>12)throw Error('Ámbito demasiado largo para la consulta automática.');
+  const result=[];
+  for(let i=0;i<kms.length;i+=4){const batch=await Promise.all(kms.slice(i,i+4).map(async k=>{if(!entriesCache.has(k))entriesCache.set(k,await query(road,k,code,c.signal));return entriesCache.get(k);}));result.push(...batch);}
+  return result;
+ }
+ let axis=null,plan=null,axisError='',entries;
+ status.textContent='Consultando hitos de todo el ámbito…';
+ try{
+  entries=await getEntries(...bounds);
+  status.textContent='Reconstruyendo calzadas y estaciones…';
+  axis=await reconstruct(entries,dir,...bounds,c.signal);plan=projectProposal(axis,proposal,a,dir);
+ }catch(e){
+  if(c.signal.aborted)throw e;axisError=e.message;axis=null;plan=null;
+  status.textContent='Ámbito incompleto · intentando localizar solo la obra…';
+  entries=await getEntries(a,b);
+  try{axis=await reconstruct(entries,dir,a,b,c.signal);}catch(e2){if(c.signal.aborted)throw e2;}
+ }
+ if(rev!==revision||signature!==JSON.stringify(activeProposal()))return;
  const byKm=new Map(entries.map(v=>[v.km,v]));
- let axis=null,axisError='';status.textContent='Reconstruyendo calzadas con la red IGR-RT…';
- try{axis=await reconstruct(entries,dir,a,b,c.signal);}catch(e){if(c.signal.aborted)throw e;axisError=e.message;}
- if(rev!==revision)return;
- const pts=axis?[{...axis.selected[0],pk:a,estimated:true},{...axis.selected.at(-1),pk:b,estimated:true}]:[a,b].map(m=>estimate(m,byKm.get(Math.floor(m/1000)),byKm.get(Math.ceil(m/1000))));
+ const pts=axis?[{...pointAtPK(axis,a),pk:a},{...pointAtPK(axis,b),pk:b}]:[a,b].map(m=>estimate(m,byKm.get(Math.floor(m/1000)),byKm.get(Math.ceil(m/1000))));
  if(dist(...pts)<1)throw Error('Extremos coincidentes o demasiado próximos.');
- status.textContent=axis?'Eje vectorial localizado · IGR-RT (experimental)':'Solo localización orientativa · '+axisError;
- const p=document.createElement('p');p.className='hint';p.textContent='Longitud nominal: '+Math.abs(b-a)+' m. '+entries.map(v=>'PK '+v.km+' ('+v.muni+', '+v.count+' hito/s)').join(' · ');out.append(p);
- if(axis){const info=document.createElement('p');info.className='hint';info.textContent='Longitud sobre eje cartográfico: '+Math.round(axis.length)+' m · '+(axis.other?'Dos calzadas identificadas.':'Calzada opuesta no identificada.');out.append(info);}showMap(out,pts,axis);
- pts.forEach((v,i)=>{const line=document.createElement('p');line.className='hint';line.textContent=(i?'Final: ':'Inicio: ')+formatPK(v.pk)+' · '+v.lat.toFixed(5)+', '+v.lon.toFixed(5)+(v.estimated?' (estimado)':' (hito IGN)');out.append(line);const link=document.createElement('a');link.href='https://www.openstreetmap.org/?mlat='+v.lat+'&mlon='+v.lon+'#map=17/'+v.lat+'/'+v.lon;link.target='_blank';link.rel='noopener noreferrer';link.textContent=i?'Ver final en mapa':'Ver inicio en mapa';out.append(link);});
- const warning=document.createElement('p');warning.className='notice';warning.textContent=axis?'Trazado cartográfico enlazado mediante los hitos y el sentido IGN. Posiciones aproximadas por calibración de distancias entre hitos. No verifica carriles, señalización ni visibilidad. El motor normativo sigue usando geometría esquemática.':'No se ha podido reconstruir el eje. Extremos aproximados por interpolación recta entre hitos y promedio de duplicados. No usar para implantar señalización.';out.append(warning);
- }catch(e){if(rev===revision)status.textContent=e.name==='AbortError'?'IGN: tiempo agotado o consulta cancelada.':'No se pudo localizar (IGN): '+e.message;}finally{clearTimeout(timer);if(rev===revision)btn.disabled=false;}
+ status.textContent=plan?'Ámbito localizado · mapa y PPKK disponibles':axis?'Solo eje de obra · ámbito incompleto':'Solo extremos aproximados · sin eje';
+ const p=document.createElement('p');p.className='hint';p.textContent=road+' · Obra '+formatPK(a)+' → '+formatPK(b)+' · '+len+' m nominales.';out.append(p);
+ if(plan){const info=document.createElement('p');info.className='hint';info.textContent='Ámbito '+formatPK(Math.round(bounds[0]))+' → '+formatPK(Math.round(bounds[1]))+' · '+Math.round(proposal.end-proposal.start)+' m nominales · '+Math.round(axis.length)+' m sobre eje cartográfico.';out.append(info);}
+ showMap(out,pts,axis,plan);if(plan)renderProposal(out,plan);
+ const warning=document.createElement('p');warning.className='notice';warning.textContent=plan?'Posiciones longitudinales estimadas sobre el eje IGR-RT por calibración entre hitos. Las parejas de señales se agrupan en una estación; no se ubican todavía en su margen ni carril. No verifica visibilidad, obstáculos ni implantación.': 'Ámbito completo no localizado: '+axisError+'. No se colocan señales sobre un eje incompleto. '+(axis?'Se muestra únicamente el tramo de obra.':'Extremos aproximados por interpolación recta entre hitos.');out.append(warning);
+ mapBox.hidden=false;mapBox.open=true;
+ if(matchMedia('(max-width:850px)').matches)mapBox.scrollIntoView({block:'start',behavior:'smooth'});
+ }catch(e){if(rev===revision)status.textContent=e.name==='AbortError'?'IGN: tiempo agotado o consulta cancelada.':'No se pudo localizar (IGN): '+e.message;}finally{clearTimeout(timer);if(rev===revision){btn.disabled=false;}}
  });
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
