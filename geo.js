@@ -308,6 +308,40 @@ function renderTerrain(container,points,proposal,step){
  const th=document.createElement('thead'),hr=document.createElement('tr');for(const v of ['Elemento','PK estimado','Cota MDT (m)']){const el=document.createElement('th');el.textContent=v;hr.append(el);}th.append(hr);table.append(th);const tb=document.createElement('tbody');
  for(const [p,ids] of stationGroups){const tr=document.createElement('tr');for(const value of [ids.join(' / '),formatPK(Math.round(p.pk)),nf(p.z)]){const td=document.createElement('td');td.textContent=value;tr.append(td);}tb.append(tr);}table.append(tb);wrap.append(table);detail.append(wrap);container.append(detail);
 }
+
+// Cribado longitudinal 2D sobre MDT, no línea visual espacial ni comprobación normativa.
+function profileScreen(points,target,D,eye,sign){
+ const start=target.d-D;
+ if(start<points[0].d-0.001)return {state:'Sin cobertura previa'};
+ const z=interpolateProfile(points,start,'z')+eye;
+ let clearance=Infinity,at=null;
+ for(const p of points){
+  if(p.d<=start||p.d>=target.d)continue;
+  const line=z+(target.z+sign-z)*(p.d-start)/D;
+  const c=line-p.z;
+  if(c<clearance){clearance=c;at=p;}
+ }
+ if(!at)return {state:'Muestreo insuficiente'};
+ return {state:clearance<=0?'Posible ocultación':'Sin corte en perfil muestreado',clearance,at};
+}
+function renderVisibility(container,points,proposal){
+ const panel=document.createElement('details');panel.className='configGroup';
+ panel.innerHTML='<summary>Visibilidad longitudinal · experimental</summary><p class="notice">Cribado 2D sobre el perfil del terreno, no sobre la rasante. No considera curvas en planta, obstáculos laterales, vegetación, estructuras ni orientación de señales. No acredita visibilidad ni cumplimiento normativo.</p><div class="two"><div><label>Distancia de ensayo (m)<input type="number" min="20" max="500" step="10" value="150"></label></div><div><label>Altura del ojo (m)<input type="number" min="0.5" max="3" step="0.1" value="1.1"></label></div><div><label>Altura del punto de señal (m)<input type="number" min="0.1" max="5" step="0.1" value="1.5"></label></div></div><p class="hint">Valores de ensayo editables, no prescripciones de la 8.3-IC. Se aplica una altura común a señales y paneles.</p><div></div>';
+ const inputs=[...panel.querySelectorAll('input')],out=panel.lastElementChild;
+ function draw(){
+  out.replaceChildren();
+  if(inputs.some(e=>!e.value||!e.checkValidity())){out.textContent='Introduce valores de ensayo válidos.';return;}
+  const [D,eye,sign]=inputs.map(e=>Number(e.value));
+  const table=document.createElement('table'),head=table.createTHead().insertRow();
+  for(const name of ['Elemento / PK','Resultado','Holgura mínima (m)']){const th=document.createElement('th');th.textContent=name;head.append(th);}
+  const body=table.createTBody(),groups=new Map();
+  for(const item of proposal.items){const p=points.find(p=>Math.abs(p.s-item.s)<0.00002);if(!p)continue;if(!groups.has(p))groups.set(p,[]);groups.get(p).push(item.label);}
+  for(const [p,ids] of groups){const v=profileScreen(points,p,D,eye,sign),tr=body.insertRow();for(const t of [ids.join(' / ')+' · '+formatPK(Math.round(p.pk)),v.state,Number.isFinite(v.clearance)?v.clearance.toFixed(2)+' (PK '+formatPK(Math.round(v.at.pk))+')':'—'])tr.insertCell().textContent=t;}
+  const wrap=document.createElement('div');wrap.style.overflowX='auto';wrap.append(table);out.append(wrap);
+ }
+ inputs.forEach(e=>e.addEventListener('input',draw));panel.addEventListener('toggle',()=>{if(panel.open)draw();});container.append(panel);
+}
+
 function attachTerrain(out,axis,proposal,a,dir,parentSignal){
  const panel=document.createElement('details');panel.className='configGroup';
  panel.innerHTML='<summary>Perfil del terreno · IGN MDT05</summary><p class="hint">Cotas del terreno sobre el eje cartográfico. No equivalen necesariamente a la rasante de la calzada, especialmente en puentes, túneles, enlaces y zonas modificadas. No acreditan la distancia de visibilidad.</p><div role="status" aria-live="polite" class="hint"></div><div></div><button type="button" class="secondary" hidden>Reintentar perfil</button>';
@@ -322,7 +356,7 @@ function attachTerrain(out,axis,proposal,a,dir,parentSignal){
    state.textContent='Consultando '+samples.length+' cotas MDT05…';
    const points=await loadTerrain(samples,c.signal,(n,total)=>{if(panel.isConnected)state.textContent='MDT05: '+n+'/'+total+' cotas.';});
    if(parentSignal.aborted||!panel.isConnected)return;
-   renderTerrain(result,points,proposal,step);state.textContent='Fuente: IGN / PNOA, modelo digital del terreno MDT05.';complete=true;
+   renderTerrain(result,points,proposal,step);renderVisibility(result,points,proposal);state.textContent='Fuente: IGN / PNOA, modelo digital del terreno MDT05.';complete=true;
   }catch(e){
    if(parentSignal.aborted||!panel.isConnected)return;
    state.textContent=e.name==='AbortError'?'Tiempo agotado al consultar MDT05.':'Perfil no disponible: '+(e instanceof TypeError?'no se pudo acceder al servicio IGN (red o permisos del navegador).':e.message);
