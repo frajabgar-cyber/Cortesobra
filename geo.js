@@ -1,4 +1,4 @@
-/* SEÑALOBRA 0.10.3.2: sentido automático en planos; perfil del terreno MDT05; PPKK y ámbito de señalización georreferenciado (experimental). */
+/* SEÑALOBRA 0.10.3.3: sentido automático en planos; perfil del terreno MDT05; PPKK y ámbito de señalización georreferenciado (experimental). */
 (function(){
 'use strict';
 const API='https://www.cartociudad.es/geocoder/api/geocoder/candidates';
@@ -597,10 +597,27 @@ function curveChordRecovery(raw){
  const turn=(a,b)=>Math.atan2(a.dx*b.dy-a.dy*b.dx,a.dx*b.dx+a.dy*b.dy);
  // Quitar únicamente vértices artificiales de corte kilométrico que caen
  // sobre una cuerda (no eliminar vértices reales de una recta).
- const knots=raw.filter((p,i)=>{
+ const baseKnots=raw.filter((p,i)=>{
   if(!i||i===raw.length-1||!p.boundary)return true;
   const a=raw[i-1],b=raw[i+1],u={dx:p.x-a.x,dy:p.y-a.y},v={dx:b.x-p.x,dy:b.y-p.y};
   return Math.abs(turn(u,v))>.0005||Math.hypot(u.dx,u.dy)<.1||Math.hypot(v.dx,v.dy)<.1;
+ });
+ // Un giro débil y aislado de signo contrario no basta para definir una
+ // inflexión: exigir continuidad a ambos lados y comprobar la desviación
+ // que supondría omitir ese vértice, exclusivamente para el visor.
+ const vector=(a,b)=>({dx:b.x-a.x,dy:b.y-a.y});
+ const initial=baseKnots.slice(1).map((b,i)=>{const v=vector(baseKnots[i],b);return {...v,L:Math.hypot(v.dx,v.dy)};});
+ const turns=baseKnots.map((_,i)=>i&&i<baseKnots.length-1?turn(initial[i-1],initial[i]):0);
+ const suppressed=[];
+ const knots=baseKnots.filter((p,i)=>{
+  if(i<2||i>baseKnots.length-3||p.boundary)return true;
+  const t=turns[i],before=turns[i-1],after=turns[i+1],sign=Math.sign(before);
+  if(before*after<=0||before*t>=0||Math.abs(t)>.044||Math.abs(t)>.55*Math.min(Math.abs(before),Math.abs(after)))return true;
+  if(Math.abs(before)<.012||Math.abs(after)<.012||Math.sign(turns[i-2])!==sign&&Math.sign(turns[i+2])!==sign)return true;
+  if(initial.slice(i-2,i+2).some(q=>q.L<5)||baseKnots[i+2].s-baseKnots[i-2].s>200)return true;
+  const a=baseKnots[i-1],b=baseKnots[i+1],v=vector(a,b),u=vector(a,p),L=Math.hypot(v.dx,v.dy);
+  if(L<1||Math.abs(v.dx*u.dy-v.dy*u.dx)/L>1)return true;
+  suppressed.push({station:p.s,turnDegrees:t*180/Math.PI});return false;
  });
  const chords=knots.slice(1).map((b,i)=>{const a=knots[i],dx=b.x-a.x,dy=b.y-a.y;return {dx,dy,L:Math.hypot(dx,dy),a,b};});
  const points=[knots[0]],protectedStraights=[],recoveredIntervals=[];let recovered=0,maxCorrection=0;
@@ -632,7 +649,7 @@ function curveChordRecovery(raw){
   }
   points.push(q.b);
  }
- return {points,protectedStraights,recovered,recoveredIntervals,maxCorrection};
+ return {points,protectedStraights,recovered,recoveredIntervals,maxCorrection,suppressed};
 }
 
 function smoothDriverAxis(raw){
@@ -657,7 +674,7 @@ function smoothDriverAxis(raw){
  for(const s of [...regularGrid(raw[0].s,raw.at(-1).s,2),...raw.map(p=>p.s)]){
   const p=driverAt(raw,s),q=driverAt(line,s);deviation=Math.max(deviation,Math.hypot(p.x-q.x,p.y-q.y));
  }
- line.deviation=deviation;line.recovered=reconstruction.recovered;line.protectedStraights=reconstruction.protectedStraights.length;
+ line.deviation=deviation;line.recovered=reconstruction.recovered;line.protectedStraights=reconstruction.protectedStraights.length;line.suppressed=reconstruction.suppressed.length;
  return line;
 }
 function hermiteValue(a,b,t,d,key,slope){
@@ -1019,7 +1036,7 @@ function attachDriverView(slot,context,proposal,a,dir,model,parentSignal){
   const report=panel.querySelector('[data-export-status]');
   try{
    const raw=driverAxis(data.axis,a,dir,bounds[0],bounds[1]),recovery=curveChordRecovery(raw);
-   const payload={version:'0.10.3.2',road:proposal.road,pkOrigin:a,direction:dir,observerPK:Math.round(a+dir*station),observerStation:station,extent:bounds,reference:pointAtPK(data.axis,a),coordinates:'local east/north metres; s = nominal station from pkOrigin',rawAxis:raw,visualAxis:line.map(p=>({s:p.s,x:p.x,y:p.y,dx:p.dx,dy:p.dy})),recoveredIntervals:recovery.recoveredIntervals,protectedStraights:recovery.protectedStraights,maximumSampledDeviation:line.deviation};
+   const payload={version:'0.10.3.3',road:proposal.road,pkOrigin:a,direction:dir,observerPK:Math.round(a+dir*station),observerStation:station,extent:bounds,reference:pointAtPK(data.axis,a),coordinates:'local east/north metres; s = nominal station from pkOrigin',rawAxis:raw,visualAxis:line.map(p=>({s:p.s,x:p.x,y:p.y,dx:p.dx,dy:p.dy})),recoveredIntervals:recovery.recoveredIntervals,protectedStraights:recovery.protectedStraights,suppressedTurns:recovery.suppressed,maximumSampledDeviation:line.deviation};
    const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob);
    const link=document.createElement('a');link.href=url;link.download='senalobra-eje-'+proposal.road+'-'+Math.round(a+dir*station)+'.json';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);
    report.textContent='Diagnóstico preparado. Incluye únicamente el eje cartográfico de este tramo, su reconstrucción y el PK del observador.';
@@ -1114,7 +1131,7 @@ function attachDriverView(slot,context,proposal,a,dir,model,parentSignal){
    const ps=panelSpec(model);model.panels.forEach((q,i)=>objects.push({s:q.s,x:q.x,key:ps.key,w:ps.width,h:ps.height,base:model.panelHeight,k:'panel',label:'P'+String(i+1).padStart(2,'0')}));
    for(const q of allCones(model))objects.push({s:q.s,x:q.x,key:'cone',w:model.coneBase,h:dimTable[model.category].cone,base:0,k:'cone'});
    if(model.longType!=='pending')for(const q of model.longs){const [w,h]=dims(model.longType,model.category);objects.push({s:q.s,x:q.x,key:model.longType,w,h,base:0,k:'baliza'});}
-   status.textContent='Eje disponible: PK '+formatPK(Math.round(a+dir*start))+' → '+formatPK(Math.round(a+dir*end))+'. Suavizado visual del eje: diferencia máxima muestreada '+line.deviation.toFixed(1)+' m. Cuerdas curvadas por continuidad: '+line.recovered+'; rectas protegidas entre giros contrarios: '+line.protectedStraights+'. '+data.warning;
+   status.textContent='Eje disponible: PK '+formatPK(Math.round(a+dir*start))+' → '+formatPK(Math.round(a+dir*end))+'. Suavizado visual del eje: diferencia máxima muestreada '+line.deviation.toFixed(1)+' m. Cuerdas curvadas por continuidad: '+line.recovered+'; rectas protegidas entre giros contrarios: '+line.protectedStraights+'; microgiros aislados regularizados: '+line.suppressed+'. '+data.warning;
    ready=true;controls.hidden=false;syncPosition(Math.max(min,Math.ceil(proposal.start-150)));rebuildTravel();request();
   }catch(e){if(!parentSignal.aborted&&panel.isConnected)status.textContent='Vista geométrica no disponible: '+e.message;}
  })();
