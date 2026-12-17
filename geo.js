@@ -1,4 +1,4 @@
-/* SEÑALOBRA 0.9.4: PPKK juntos y sentido automático; ámbito de señalización georreferenciado (experimental). */
+/* SEÑALOBRA 0.9.5: perfil del terreno MDT05; PPKK y ámbito de señalización georreferenciado (experimental). */
 (function(){
 'use strict';
 const API='https://www.cartociudad.es/geocoder/api/geocoder/candidates';
@@ -199,6 +199,135 @@ function renderProposal(out,plan){
  const head=document.createElement('thead'),hr=document.createElement('tr');for(const v of ['N.º','Elemento','Estación (m)','PK estimado']){const th=document.createElement('th');th.textContent=v;hr.append(th);}head.append(hr);table.append(head);
  const body=document.createElement('tbody');for(const m of plan.markers){const tr=document.createElement('tr');for(const v of [m.number,m.items.map(x=>x.label+' '+x.name).join(' / '),Number(m.s.toFixed(2)),formatPK(m.pk)]){const td=document.createElement('td');td.textContent=v;tr.append(td);}body.append(tr);}table.append(body);wrap.append(table);details.append(wrap);out.append(details);
 }
+
+/* Perfil longitudinal orientativo del terreno: puntos sobre el eje IGR-RT,
+   no cotas certificadas de la plataforma, ni análisis de visibilidad. */
+const ELEV='https://api-processes.idee.es/processes/getElevation/execution';
+function terrainSamples(axis,proposal,a,dir){
+ const start=proposal.start,end=proposal.end,span=end-start;
+ const step=Math.max(20,Math.ceil(span/400/5)*5);
+ const ss=[start,end,0,proposal.len,...proposal.items.map(x=>x.s),...proposal.stages.flatMap(t=>t.slice(1,3))];
+ for(let k=1;start+k*step<end;k++)ss.push(start+k*step);
+ const stations=[...new Set(ss.map(v=>Number(v.toFixed(5))))].filter(v=>v>=start-0.00001&&v<=end+0.00001).sort((x,y)=>x-y);
+ let d=0;
+ const samples=stations.map((s,i)=>{
+  const pk=a+dir*s;
+  if(i)d+=along(axisSlice(axis,a+dir*stations[i-1],pk)).at(-1);
+  return {s,pk,d,...pointAtPK(axis,pk)};
+ });
+ if(samples.length<2||samples.length>1000||!Number.isFinite(d)||d<1)throw Error('Eje insuficiente para obtener un perfil.');
+ return {step,samples};
+}
+function elevationRequest(points){
+ return {inputs:{crs:4326,formato:'geojson',geom:JSON.stringify({type:'FeatureCollection',features:points.map(p=>({type:'Feature',geometry:{type:'Point',coordinates:[Number(p.lon.toFixed(8)),Number(p.lat.toFixed(8))]},properties:{}}))}),withCoord:true,outputFormat:'array'}};
+}
+function readElevation(json,points){
+ if(!json||!Array.isArray(json.values)||json.values.length!==points.length)throw Error('MDT05: número de cotas inesperado.');
+ return json.values.map((v,i)=>{
+  if(!Array.isArray(v)||v.length!==3||!v.every(Number.isFinite)||dist(points[i],{lon:v[0],lat:v[1]})>0.5||v[2]<-500||v[2]>5000)throw Error('MDT05: coordenadas o cotas inválidas; no se completa el perfil.');
+  return v[2];
+ });
+}
+async function loadTerrain(samples,signal,progress){
+ const result=[],N=50;
+ for(let i=0;i<samples.length;i+=N){
+  const batch=samples.slice(i,i+N);
+  const r=await fetch(ELEV,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(elevationRequest(batch)),signal,cache:'no-store'});
+  if(!r.ok)throw Error('MDT05 HTTP '+r.status);
+  const values=readElevation(await r.json(),batch);
+  batch.forEach((p,j)=>result.push({...p,z:values[j]}));
+  progress(result.length,samples.length);
+ }
+ return result;
+}
+// Interpolación exclusivamente para visualizar la malla de muestras o promediar
+// pendientes del terreno en ventanas de 100 m de distancia cartográfica.
+function interpolateProfile(points,d,key){
+ if(d<=points[0].d)return points[0][key];
+ if(d>=points.at(-1).d)return points.at(-1)[key];
+ let i=1;while(points[i].d<d)i++;
+ const a=points[i-1],b=points[i],f=(d-a.d)/(b.d-a.d||1);
+ return a[key]+(b[key]-a[key])*f;
+}
+function terrainStats(points){
+ const z=points.map(p=>p.z),total=points.at(-1).d,slopes=[];
+ if(total>=100){
+  const starts=[...points.filter(p=>p.d<=total-100).map(p=>p.d),total-100];
+  for(const d of starts)slopes.push(interpolateProfile(points,d+100,'z')-interpolateProfile(points,d,'z')); // 100*dZ/100
+ }
+ return {min:Math.min(...z),max:Math.max(...z),delta:z.at(-1)-z[0],length:total,grade:slopes.length?[Math.min(...slopes),Math.max(...slopes)]:null};
+}
+function renderTerrain(container,points,proposal,step){
+ const stats=terrainStats(points),nf=n=>Number(n.toFixed(1)).toLocaleString('es-ES'),signed=n=>(n>0?'+':'')+nf(n);
+ const metric=document.createElement('p');metric.className='hint';
+ metric.textContent='Cotas '+nf(stats.min)+'–'+nf(stats.max)+' m · desnivel neto '+signed(stats.delta)+' m · '+Math.round(stats.length)+' m sobre eje cartográfico.';
+ container.append(metric);
+ const width=520,height=244,L=55,R=15,T=23,B=47,W=width-L-R,H=height-T-B;
+ const range=Math.max(5,stats.max-stats.min),z0=(stats.min+stats.max-range)/2-range*.08,z1=(stats.min+stats.max+range)/2+range*.08;
+ const X=d=>L+W*d/stats.length,Y=z=>T+H*(z1-z)/(z1-z0);
+ const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+ svg.setAttribute('viewBox','0 0 '+width+' '+height);svg.setAttribute('role','img');svg.setAttribute('aria-label','Perfil del terreno MDT05, de PK '+formatPK(Math.round(points[0].pk))+' a PK '+formatPK(Math.round(points.at(-1).pk)));svg.style.cssText='display:block;width:100%;height:auto;background:#fff;border:1px solid #d5dee6;border-radius:8px';
+ function add(tag,attrs,label){
+  const el=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))el.setAttribute(k,String(v));if(label!=null)el.textContent=label;svg.append(el);return el;
+ }
+ add('rect',{x:L,y:T,width:W,height:H,fill:'#f1f5f9'});
+ const findS=s=>points.find(p=>Math.abs(p.s-s)<0.00002);
+ for(const [,s0,s1,color] of proposal.stages){
+  const p=findS(s0),q=findS(s1);if(!p||!q)continue;
+  add('rect',{x:X(p.d),y:T,width:Math.max(0,X(q.d)-X(p.d)),height:H,fill:color,opacity:.08});
+  add('rect',{x:X(p.d),y:T+H,width:Math.max(0,X(q.d)-X(p.d)),height:5,fill:color});
+ }
+ for(let k=0;k<=4;k++){
+  const z=z0+(z1-z0)*k/4,y=Y(z);
+  add('line',{x1:L,x2:width-R,y1:y,y2:y,stroke:'#dae2e9','stroke-width':1});
+  add('text',{x:L-6,y:y+4,'text-anchor':'end',fill:'#334155','font-size':13},nf(z));
+ }
+ add('text',{x:L,y:15,fill:'#334155','font-size':13},'Cota (m)');
+ for(const [s,label] of [[0,'I'],[proposal.len,'F']]){
+  const p=findS(s);if(!p)continue;
+  add('line',{x1:X(p.d),x2:X(p.d),y1:T,y2:T+H,stroke:'#64748b','stroke-width':1.2,'stroke-dasharray':'4 3'});
+  add('text',{x:X(p.d)+(label==='I'?-3:3),y:T+12,'text-anchor':label==='I'?'end':'start',fill:'#334155','font-weight':'bold','font-size':12},label);
+ }
+ add('polyline',{points:points.map(p=>X(p.d).toFixed(2)+','+Y(p.z).toFixed(2)).join(' '),fill:'none',stroke:'#173e62','stroke-width':2.3,'stroke-linejoin':'round'});
+ const stationGroups=new Map();
+ for(const item of proposal.items){const p=findS(item.s);if(!p)continue;if(!stationGroups.has(p))stationGroups.set(p,[]);stationGroups.get(p).push(item.label);}
+ for(const [p,ids] of stationGroups){const mark=add('circle',{cx:X(p.d),cy:Y(p.z),r:3.3,fill:'#fff',stroke:'#173e62','stroke-width':1.4});const title=document.createElementNS(ns,'title');title.textContent=ids.join(' / ')+' · PK '+formatPK(Math.round(p.pk))+' · '+nf(p.z)+' m';mark.append(title);}
+ for(let k=0;k<=2;k++){
+  const d=stats.length*k/2,pk=interpolateProfile(points,d,'pk');
+  add('text',{x:X(d),y:T+H+21,'text-anchor':k===0?'start':k===2?'end':'middle','font-size':13,fill:'#334155'},formatPK(Math.round(pk)));
+ }
+ add('text',{x:L+W/2,y:height-4,'text-anchor':'middle','font-size':12,fill:'#334155'},'PK nominal · sentido de marcha →');
+ container.append(svg);
+ const info=document.createElement('p');info.className='hint';info.textContent='I/F: inicio y fin de obra · círculos: estaciones de señalización · colores: zonas del mapa. '+points.length+' cotas (paso nominal '+step+' m, más estaciones y límites).';container.append(info);
+ if(stats.grade){const p=document.createElement('p');p.className='hint';p.textContent='Pendiente media del terreno en ventanas de 100 m: '+signed(stats.grade[0])+' % a '+signed(stats.grade[1])+' % (en sentido de marcha).';container.append(p);}
+ const detail=document.createElement('details');detail.className='configGroup';const summary=document.createElement('summary');summary.textContent='Cotas del terreno en estaciones de señalización';detail.append(summary);
+ const wrap=document.createElement('div');wrap.style.overflowX='auto';const table=document.createElement('table');
+ const th=document.createElement('thead'),hr=document.createElement('tr');for(const v of ['Elemento','PK estimado','Cota MDT (m)']){const el=document.createElement('th');el.textContent=v;hr.append(el);}th.append(hr);table.append(th);const tb=document.createElement('tbody');
+ for(const [p,ids] of stationGroups){const tr=document.createElement('tr');for(const value of [ids.join(' / '),formatPK(Math.round(p.pk)),nf(p.z)]){const td=document.createElement('td');td.textContent=value;tr.append(td);}tb.append(tr);}table.append(tb);wrap.append(table);detail.append(wrap);container.append(detail);
+}
+function attachTerrain(out,axis,proposal,a,dir,parentSignal){
+ const panel=document.createElement('details');panel.className='configGroup';
+ panel.innerHTML='<summary>Perfil del terreno · IGN MDT05</summary><p class="hint">Cotas del terreno sobre el eje cartográfico. No equivalen necesariamente a la rasante de la calzada, especialmente en puentes, túneles, enlaces y zonas modificadas. No acreditan la distancia de visibilidad.</p><div role="status" aria-live="polite" class="hint"></div><div></div><button type="button" class="secondary" hidden>Reintentar perfil</button>';
+ const state=panel.querySelector('[role=status]'),result=state.nextElementSibling,retry=panel.querySelector('button');
+ let loading=false,complete=false;
+ async function obtain(){
+  if(loading||complete||parentSignal.aborted||!panel.isConnected)return;
+  loading=true;retry.hidden=true;result.replaceChildren();
+  const c=new AbortController(),cancel=()=>c.abort();parentSignal.addEventListener('abort',cancel,{once:true});const timer=setTimeout(cancel,90000);
+  try{
+   const {step,samples}=terrainSamples(axis,proposal,a,dir);
+   state.textContent='Consultando '+samples.length+' cotas MDT05…';
+   const points=await loadTerrain(samples,c.signal,(n,total)=>{if(panel.isConnected)state.textContent='MDT05: '+n+'/'+total+' cotas.';});
+   if(parentSignal.aborted||!panel.isConnected)return;
+   renderTerrain(result,points,proposal,step);state.textContent='Fuente: IGN / PNOA, modelo digital del terreno MDT05.';complete=true;
+  }catch(e){
+   if(parentSignal.aborted||!panel.isConnected)return;
+   state.textContent=e.name==='AbortError'?'Tiempo agotado al consultar MDT05.':'Perfil no disponible: '+(e instanceof TypeError?'no se pudo acceder al servicio IGN (red o permisos del navegador).':e.message);
+   result.replaceChildren();retry.hidden=false;
+  }finally{clearTimeout(timer);parentSignal.removeEventListener('abort',cancel);loading=false;}
+ }
+ retry.addEventListener('click',obtain);panel.addEventListener('toggle',()=>{if(panel.open)obtain();});out.append(panel);
+}
 function init(){
  const form=document.querySelector('#rightMain .config form');if(!form||document.getElementById('geoSection'))return;
  const first=form.querySelector('details');
@@ -282,7 +411,7 @@ function init(){
  status.textContent=plan?'Ámbito localizado · mapa y PPKK disponibles':axis?'Solo eje de obra · ámbito incompleto':'Solo extremos aproximados · sin eje';
  const p=document.createElement('p');p.className='hint';p.textContent=road+' · Obra '+formatPK(a)+' → '+formatPK(b)+' · '+len+' m nominales.';out.append(p);
  if(plan){const info=document.createElement('p');info.className='hint';info.textContent='Ámbito '+formatPK(Math.round(bounds[0]))+' → '+formatPK(Math.round(bounds[1]))+' · '+Math.round(proposal.end-proposal.start)+' m nominales · '+Math.round(axis.length)+' m sobre eje cartográfico.';out.append(info);}
- showMap(out,pts,axis,plan);if(plan)renderProposal(out,plan);
+ showMap(out,pts,axis,plan);if(plan){renderProposal(out,plan);attachTerrain(out,axis,proposal,a,dir,c.signal);}
  const warning=document.createElement('p');warning.className='notice';warning.textContent=plan?'Posiciones longitudinales estimadas sobre el eje IGR-RT por calibración entre hitos. Las parejas de señales se agrupan en una estación; no se ubican todavía en su margen ni carril. No verifica visibilidad, obstáculos ni implantación.': 'Ámbito completo no localizado: '+axisError+'. No se colocan señales sobre un eje incompleto. '+(axis?'Se muestra únicamente el tramo de obra.':'Extremos aproximados por interpolación recta entre hitos.');out.append(warning);
  mapBox.hidden=false;mapBox.open=true;
  if(matchMedia('(max-width:850px)').matches)mapBox.scrollIntoView({block:'start',behavior:'smooth'});
@@ -291,3 +420,4 @@ function init(){
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
 })();
+
