@@ -1,4 +1,4 @@
-/* SEÑALOBRA 0.9.3: ámbito de señalización georreferenciado (experimental). */
+/* SEÑALOBRA 0.9.4: PPKK juntos y sentido automático; ámbito de señalización georreferenciado (experimental). */
 (function(){
 'use strict';
 const API='https://www.cartociudad.es/geocoder/api/geocoder/candidates';
@@ -9,6 +9,28 @@ function normalizePKInput(value){
  return d.length>=4&&d.length<=7?d.slice(0,-3)+'+'+d.slice(-3):d;
 }
 function parsePK(s){const v=s.trim();if(!/^(?:\d{1,4}\+\d{3}|\d{4,7})$/.test(v))throw Error('Introduce un PK completo, por ejemplo 750200 (750+200).');const m=normalizePKInput(v).split('+');return Number(m[0])*1000+Number(m[1]);}
+function pkPair(initial,final){
+ const a=parsePK(initial),b=parsePK(final),len=Math.abs(b-a);
+ if(!len)throw Error('El PK inicial y el final deben ser distintos.');
+ if(len<10||len>5000)throw Error('La longitud entre PPKK debe estar entre 10 y 5000 m.');
+ return {a,b,dir:b>a?1:-1,len};
+}
+function syncPKPair(initial,end,direction,length,hint){
+ initial.setCustomValidity('');end.setCustomValidity('');
+ const hasA=!!initial.value.trim(),hasB=!!end.value.trim();
+ length.readOnly=false;
+ if(!hasA&&!hasB){direction.value='1';hint.textContent='';return null;}
+ if(!hasA||!hasB){const missing=hasA?end:initial;missing.setCustomValidity('Introduce ambos PPKK.');hint.textContent='Completa los dos PPKK.';return null;}
+ try{
+  parsePK(initial.value);
+ }catch(e){initial.setCustomValidity(e.message);hint.textContent=e.message;return null;}
+ try{
+  const p=pkPair(initial.value,end.value);
+  direction.value=String(p.dir);length.value=String(p.len);length.readOnly=true;
+  hint.textContent=(p.dir===1?'Creciente':'Decreciente')+' · '+p.len+' m';
+  return p;
+ }catch(e){end.setCustomValidity(e.message);hint.textContent=e.message;return null;}
+}
 function digitCaret(value,count){
  if(count===0)return 0;
  let n=0;for(let i=0;i<value.length;i++)if(/\d/.test(value[i])&&++n===count)return i+1;
@@ -179,21 +201,40 @@ function renderProposal(out,plan){
 }
 function init(){
  const form=document.querySelector('#rightMain .config form');if(!form||document.getElementById('geoSection'))return;
- const section=document.createElement('details');section.id='geoSection';section.className='configGroup';
- section.innerHTML='<summary>Localización real · PPKK (IGN)</summary><div class="hint">Sin GPS · ámbito de señalización del cierre derecho (3.5.2). El PK final ajusta la longitud de obra del esquema.</div><label for="geoProvince">Provincia (código INE)</label><input id="geoProvince" value="04" inputmode="numeric" maxlength="2"><label for="geoEnd">PK final de obra</label><input id="geoEnd" placeholder="750+650" inputmode="numeric"><div class="buttons"><button type="button" id="geoLocate">Generar y localizar</button></div><div id="geoStatus" role="status" aria-live="polite" class="status"></div>';
- const first=form.querySelector('details');if(first)first.after(section);else form.prepend(section);
+ const first=form.querySelector('details');
+ const initial=document.getElementById('pk'),direction=document.getElementById('direction'),length=document.getElementById('length');
+ if(!first||!initial||!direction||!length)return;
+ const row=initial.parentElement.parentElement;
+ row.style.gridTemplateColumns='minmax(0,1fr) minmax(0,1fr)';
+ const initialLabel=initial.parentElement.querySelector('label');initialLabel.textContent='PK inicial';initialLabel.htmlFor='pk';
+ const endCell=direction.parentElement;
+ // El motor existente conserva el control interno #direction, pero ya no se muestra.
+ direction.style.display='none';direction.tabIndex=-1;direction.setAttribute('aria-hidden','true');
+ endCell.querySelector('label').remove();
+ const endLabel=document.createElement('label');endLabel.htmlFor='geoEnd';endLabel.textContent='PK final';
+ const end=document.createElement('input');end.id='geoEnd';end.placeholder='750+650';end.inputMode='numeric';
+ endCell.prepend(endLabel,end);
+ const pkHint=document.createElement('div');pkHint.className='hint';pkHint.id='pkDerived';pkHint.setAttribute('aria-live','polite');row.after(pkHint);
+ initial.setAttribute('aria-describedby','pkDerived');end.setAttribute('aria-describedby','pkDerived');
+ const lengthLabel=length.parentElement.querySelector('label');if(lengthLabel)lengthLabel.htmlFor='length';
+ const section=document.createElement('div');section.id='geoSection';
+ section.innerHTML='<div class="two" style="align-items:end"><div><label for="geoProvince">Provincia (INE)</label><input id="geoProvince" value="04" inputmode="numeric" maxlength="2"></div><button type="button" id="geoLocate" style="min-height:44px">Generar y localizar</button></div><div id="geoStatus" role="status" aria-live="polite" class="status"></div>';
+ first.append(section);
  const mapBox=document.createElement('details');mapBox.className='configGroup no-print';mapBox.hidden=true;mapBox.style.cssText='margin:10px 0';mapBox.innerHTML='<summary>Mapa real · ámbito de señalización</summary><div id="geoOutput"></div>';
  const output=document.getElementById('output');output.before(mapBox);
- const end=section.querySelector('#geoEnd'),status=section.querySelector('#geoStatus'),out=mapBox.querySelector('#geoOutput'),btn=section.querySelector('#geoLocate'),province=section.querySelector('#geoProvince'),length=document.getElementById('length');
+ const status=section.querySelector('#geoStatus'),out=mapBox.querySelector('#geoOutput'),btn=section.querySelector('#geoLocate'),province=section.querySelector('#geoProvince');
  const fields=['road','pk','direction'].map(id=>document.getElementById(id));let revision=0,controller,signature=null;
  document.querySelectorAll('input').forEach(el=>{if(el===end||el===fields[1]||/^(?:sh|shoulder)?pk(?:start|end|initial|final)?$/i.test(el.id)||el.pattern==='[0-9]{1,4}\\+[0-9]{3}')attachPKMask(el);});
+ const sync=()=>syncPKPair(initial,end,direction,length,pkHint);
+ for(const el of [initial,end]){el.addEventListener('input',sync);el.addEventListener('change',sync);el.addEventListener('blur',sync);}
+ sync();
  function invalidate(message=''){revision++;if(controller)controller.abort();out.replaceChildren();mapBox.hidden=true;status.textContent=message;btn.disabled=false;signature=null;}
  // Los campos cartográficos no modifican por sí solos el modelo de señalización.
  section.addEventListener('input',e=>{e.stopPropagation();invalidate();});
  section.addEventListener('change',e=>{e.stopPropagation();invalidate();});
  form.addEventListener('input',()=>invalidate());
  form.addEventListener('change',()=>invalidate());
- form.addEventListener('reset',()=>{end.value='';invalidate();});
+ form.addEventListener('reset',()=>{end.value='';initial.setCustomValidity('');end.setCustomValidity('');length.readOnly=false;pkHint.textContent='';invalidate();});
  const monitor=()=>{if(signature!==null&&JSON.stringify(activeProposal())!==signature)invalidate('Propuesta modificada · vuelve a localizar el ámbito.');};
  const observer=new MutationObserver(monitor);
  for(const id of ['signLocations','panelTable']){const el=document.getElementById(id);if(el)observer.observe(el,{childList:true,subtree:true,characterData:true});}
@@ -201,14 +242,11 @@ function init(){
  btn.addEventListener('click',async()=>{
  invalidate();const rev=revision;btn.disabled=true;const c=new AbortController();controller=c;const timer=setTimeout(()=>c.abort(),75000);
  try{
- const road=norm(fields[0].value),a=parsePK(fields[1].value),dir=Number(fields[2].value),raw=province.value.trim(),code=raw.padStart(2,'0');
+ const road=norm(fields[0].value),raw=province.value.trim(),code=raw.padStart(2,'0');
+ const {a,b,dir,len}=pkPair(initial.value,end.value);sync();
  if(!/^[A-Z0-9-]{1,20}$/.test(road))throw Error('Carretera inválida.');
  if(!/^\d{1,2}$/.test(raw)||Number(raw)<1||Number(raw)>52)throw Error('Código INE inválido.');
- if(![1,-1].includes(dir))throw Error('Sentido inválido.');
  if(document.getElementById('case').value!=='right')throw Error('Mapa disponible por ahora para cierre de carril derecho (3.5.2).');
- const b=end.value.trim()?parsePK(end.value):a+dir*Number(length.value),len=(b-a)*dir;
- if(!Number.isInteger(b)||b<0||b>9999999||!Number.isInteger(len)||len<10||len>5000)throw Error('El PK final debe avanzar en el sentido seleccionado y delimitar entre 10 y 5000 m de obra.');
- end.value=formatPK(b);
  let proposal=activeProposal();
  if(!proposal||proposal.road!==road||proposal.pk!==fields[1].value||proposal.dir!==dir||proposal.len!==len||Number(length.value)!==len){
   length.value=String(len);build();proposal=activeProposal();
