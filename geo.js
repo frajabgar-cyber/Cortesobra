@@ -2260,7 +2260,13 @@ function roadCaseSelector(form,road,caseSelect){
   }else if(preferred!==undefined){caseSelect.value=roadCases[value]?.some(x=>x[0]===preferred)?preferred:'';}
   kind.value=value;caseSelect.required=true;
   summary.textContent=value?names[value]+' · '+(manual?'manual · ':'')+'cambiar':'Tipo de vía no identificado · seleccionar';
-  if(!value)box.open=true;
+  // Matrícula reconocida: el selector técnico queda en Más opciones. Si no se
+  // reconoce una carretera introducida, solicitar el tipo antes de generar.
+  const advanced=document.getElementById('wsAdvanced');
+  const unresolved=!value&&!!normalizeRoadCode(road.value);
+  if(unresolved){if(box.previousElementSibling!==road)road.after(box);box.open=true;}
+  else if(advanced){if(box.parentElement!==advanced){advanced.querySelector('summary').after(box);box.open=false;}}
+  else if(value){box.open=false;}
   // Mantener toda selección técnicamente pendiente accesible, pero sin realizar un cálculo no implementado.
   caseSelect.disabled=!value;
   kind.required=!value;
@@ -2731,7 +2737,7 @@ function init(){
  reloadProjects();
  simplifyWorkspace(form,first,section,output,mapBox,projectBox);
  mobileUi=mobileWorkspace(form,first,section,output,mapBox,projectBox,preferGeoMode);
- initDriverLayout(output,mapBox);organizeShoulderDriver();simplifyEntry(form,first,section,projectBox);
+ initDriverLayout(output,mapBox);organizeShoulderDriver();simplifyEntry(form,first,section,projectBox);roadSelector.refresh();
  const stored=readStreetSession();
  if(stored){try{
   if(stored.kind==='left'){
