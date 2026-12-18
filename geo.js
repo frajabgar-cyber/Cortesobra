@@ -1970,6 +1970,111 @@ function simplifyWorkspace(form,first,section,output,mapBox,projectBox){
  new MutationObserver(refresh).observe(output,{attributes:true,attributeFilter:['class']});refresh();
 }
 
+
+function mobileWorkspace(form,first,section,output,mapBox,projectBox,preferReal){
+ const main=document.getElementById('rightMain'),config=form.closest('.config'),result=output.closest('.panel'),media=matchMedia('(max-width:850px)');
+ const style=document.createElement('style');style.textContent=`
+ #wsMobileNav,#wsReturn,#wsGeoMirror,#wsFit,#wsMobileHeading{display:none}
+ #wsProvince summary{display:none}
+ #wsPlanDetails,#wsInvDetails{margin:12px 0}
+ @media screen and (min-width:851px){#wsPlanDetails,#wsInvDetails{display:contents}#wsPlanDetails>summary,#wsInvDetails>summary{display:none}}
+ #wsPlanDetails>summary,#wsInvDetails>summary{cursor:pointer;font-weight:650;padding:9px 0;color:#173e62}
+ @media screen and (max-width:850px){
+  body:has(#rightMain.ws-mobile-shell:not(.hidden)) #mobileBar{display:none!important}
+  body:has(#rightMain.ws-mobile-shell:not(.hidden)){padding-bottom:0}
+  body:has(#rightMain.ws-mobile-result:not(.hidden)){padding-bottom:calc(68px + env(safe-area-inset-bottom,0px))}
+  body:has(#rightMain.ws-mobile-result:not(.hidden)) #caseNav{display:none!important}
+  #rightMain.ws-mobile-shell:not(.ws-mobile-result)>.panel:not(.config){display:none!important}
+  #rightMain.ws-mobile-result>.config{display:none!important}
+  #rightMain.ws-mobile-shell{padding:8px!important;gap:0!important}
+  #rightMain.ws-mobile-shell>.panel{padding:12px!important;border-radius:12px!important}
+  #rightMain.ws-mobile-shell #form>details:first-child{border:0!important;padding:0!important;margin:0!important;background:transparent}
+  #rightMain.ws-mobile-shell #form>details:first-child>summary{display:none!important}
+  #rightMain.ws-mobile-shell .config h2{font-size:20px;margin:0 0 10px}
+  #rightMain.ws-mobile-shell #form label{font-size:13px;margin:12px 0 4px;color:#40566a}
+  #rightMain.ws-mobile-shell #form input:not([type=checkbox]),#rightMain.ws-mobile-shell #form select{border-radius:8px}
+  #rightMain.ws-mobile-shell #geoLocate{min-height:50px;font-size:16px;border-radius:9px}
+  #rightMain.ws-mobile-shell .ws-actions{margin-top:0!important}
+  #rightMain.ws-mobile-shell .ws-actions button{background:transparent!important;color:#173e62!important;font-weight:600;min-height:44px}
+  #rightMain.ws-mobile-shell #wsProvince summary{display:list-item;cursor:pointer;min-height:44px;align-content:center;color:#40566a;font-size:13px}
+  #rightMain.ws-mobile-shell #wsAdvanced>summary,#rightMain.ws-mobile-shell .config>details>summary{font-size:13px}
+  #rightMain.ws-mobile-shell #wsReturn:not([hidden]){display:block;width:100%;margin:8px 0}
+  #rightMain.ws-mobile-result #wsGeoMirror:not([hidden]){display:block;font-size:12px;margin:6px 0;padding:7px 9px;border-radius:6px;background:#edf2f6;color:#304d64;overflow-wrap:anywhere}
+  #rightMain.ws-mobile-result #wsMobileHeading{display:block;font-weight:750;font-size:18px;margin:0 0 8px;line-height:1.3}
+  #rightMain.ws-mobile-result #status{font-size:12px;padding:8px;margin-bottom:8px}
+  #rightMain.ws-mobile-result #geoOutput>h3:first-child,#rightMain.ws-mobile-result #summary{display:none}
+  #rightMain.ws-mobile-result #geoOutput{min-width:0}
+  #rightMain.ws-mobile-result .ws-left-map>summary{display:none!important}
+  #rightMain.ws-mobile-result .ws-left-map{border:0!important;padding:0!important;margin:0!important}
+  #rightMain.ws-mobile-result #tabs.ws-tabs{display:block;margin:4px 0!important}
+  #rightMain.ws-mobile-result #tabs.ws-tabs>button,#rightMain.ws-mobile-result #geoOutput>.ws-tabs{display:none!important}
+  #rightMain.ws-mobile-result #tabs.ws-tabs>details{margin:0!important}
+  #rightMain.ws-mobile-result #metrics{grid-template-columns:repeat(4,minmax(0,1fr));gap:4px!important}
+  #rightMain.ws-mobile-result #metrics .metric{font-size:10px;padding:6px 3px!important;overflow-wrap:anywhere;line-height:1.2}
+  #rightMain.ws-mobile-result #metrics .metric strong{font-size:16px}
+  #rightMain.ws-mobile-result .ws-alert{font-size:12px;margin:8px 0;padding:8px 10px}
+  #rightMain.ws-mobile-result .ws-alert button{min-height:40px}
+  #rightMain.ws-mobile-result .editorBar .sceneHead .hint{display:none}
+  #rightMain.ws-mobile-result .editorBar .sceneHead strong{font-size:13px}
+  #rightMain.ws-mobile-result #wsFit{display:inline-block;margin:4px 0;min-height:40px}
+  #rightMain.ws-mobile-result #wsPlanDetails,#rightMain.ws-mobile-result #wsInvDetails{border:1px solid #d5dfe6;border-radius:8px;padding:0 9px;margin:10px 0}
+  #rightMain.ws-mobile-result #wsPlanDetails>summary,#rightMain.ws-mobile-result #wsInvDetails>summary{min-height:44px;align-content:center;font-size:13px}
+  body.mobileFit #rightMain .ws-left-drawing svg{min-width:0!important;width:100%}
+  #wsMobileNav{position:fixed;left:0;right:0;bottom:0;z-index:101;background:#142c42;display:none;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:6px max(8px,env(safe-area-inset-right,0px)) calc(6px + env(safe-area-inset-bottom,0px)) max(8px,env(safe-area-inset-left,0px));box-shadow:0 -3px 12px #0002}
+  body:has(#rightMain.ws-mobile-result:not(.hidden)) #wsMobileNav{display:grid}
+  #wsMobileNav button{background:transparent;color:#e5edf5;border-radius:8px;font-size:12px;min-height:48px;padding:5px 2px;white-space:normal;line-height:1.2}
+  #wsMobileNav button[aria-pressed=true]{background:#e8eef4;color:#142c42}
+  #wsMobileNav button:disabled{opacity:.42}
+  #wsMobileNav button span{display:block;font-size:18px;margin-bottom:3px;line-height:1}
+ }
+ @media print{#wsMobileNav,#wsReturn,#wsGeoMirror,#wsFit,#wsMobileHeading{display:none!important}}
+ `;document.head.append(style);main.classList.add('ws-mobile-shell');
+ const province=document.getElementById('geoProvince'),geoBtn=document.getElementById('geoLocate'),geoStatus=document.getElementById('geoStatus'),row=province.parentElement;
+ const prov=document.createElement('details'),provLabel=document.createElement('summary');prov.id='wsProvince';prov.append(provLabel);row.before(prov);prov.append(row);
+ const provTitle=()=>provLabel.textContent='Provincia (INE): '+(province.value||'sin indicar');province.addEventListener('input',provTitle);province.addEventListener('change',provTitle);provTitle();
+ const back=document.createElement('button');back.id='wsReturn';back.type='button';back.className='secondary';back.textContent='Volver al resultado';back.hidden=true;form.before(back);
+ const heading=document.createElement('div');heading.id='wsMobileHeading';result.prepend(heading);
+ const mirror=document.createElement('div');mirror.id='wsGeoMirror';mirror.setAttribute('role','status');mirror.setAttribute('aria-live','polite');heading.after(mirror);
+ const reflect=()=>{mirror.textContent=geoStatus.textContent;mirror.hidden=!mirror.textContent.trim();};new MutationObserver(reflect).observe(geoStatus,{childList:true,subtree:true,characterData:true});reflect();
+ const plan=document.getElementById('plan'),drawing=document.getElementById('drawing'),cross=document.getElementById('crossSection'),legend=plan?.querySelector(':scope > .legend');
+ const planDetails=document.createElement('details');planDetails.id='wsPlanDetails';const planSummary=document.createElement('summary');planSummary.textContent='Sección y detalles de implantación';planDetails.append(planSummary);
+ if(cross?.previousElementSibling&&legend){let el=cross.previousElementSibling;el.before(planDetails);while(el&&el!==legend){const next=el.nextElementSibling;planDetails.append(el);el=next;} // mantener cuadros y leyenda a mano
+  const actions=plan.querySelector(':scope > .buttons');if(actions){const note=legend.nextElementSibling;planDetails.before(legend);if(note&&note!==actions)planDetails.before(note);planDetails.before(actions);}
+ }
+ const inv=document.getElementById('inventory'),materials=document.getElementById('materials'),stations=document.getElementById('stationTable');
+ const invDetails=document.createElement('details');invDetails.id='wsInvDetails';const invSummary=document.createElement('summary');invSummary.textContent='Estaciones y detalle de señales y paneles';invDetails.append(invSummary);
+ if(inv&&materials?.previousElementSibling&&stations){const h=materials.previousElementSibling;inv.prepend(h,materials);let el=materials.nextElementSibling;if(el){el.before(invDetails);while(el&&el.classList&&!el.classList.contains('buttons')){const next=el.nextElementSibling;invDetails.append(el);el=next;}if(el)invDetails.before(el);}}
+ const fit=document.createElement('button');fit.type='button';fit.id='wsFit';fit.className='secondary';fit.textContent='Ajustar plano';drawing?.before(fit);
+ function toggleFit(){const pressed=document.body.classList.toggle('mobileFit');fit.textContent=pressed?'Ver a tamaño detalle':'Ajustar plano';fit.setAttribute('aria-pressed',String(pressed));document.getElementById('mobFit')?.setAttribute('aria-pressed',String(pressed));if(drawing)drawing.scrollLeft=0;}
+ fit.addEventListener('click',toggleFit);
+ let available=false,active='plan';
+ const nav=document.createElement('nav');nav.id='wsMobileNav';nav.className='no-print';nav.setAttribute('aria-label','Resultados de la actuación');
+ const navButtons={};
+ for(const [key,icon,label] of [['data','↩','Datos'],['plan','▱','Plano'],['viewer','◉','Visor'],['inventory','☷','Inventario']]){const b=document.createElement('button');b.type='button';b.dataset.view=key;const pic=document.createElement('span');pic.setAttribute('aria-hidden','true');pic.textContent=icon;b.append(pic,document.createTextNode(label));b.setAttribute('aria-pressed','false');nav.append(b);navButtons[key]=b;b.addEventListener('click',()=>key==='data'?showForm():select(key,true));}document.body.append(nav);
+ function currentLeft(){return document.getElementById('case').value==='left'&&!mapBox.hidden&&!!mapBox.querySelector('.ws-tabs');}
+ function mark(){const left=currentLeft(),right=!output.classList.contains('hidden');mapBox.classList.toggle('ws-left-map',left);for(const [k,b] of Object.entries(navButtons)){b.disabled=k!=='data'&&!left&&!right;b.setAttribute('aria-pressed',String(k===active));}}
+ function syncFromTabs(){if(currentLeft()){const b=mapBox.querySelector('.ws-tabs button[aria-pressed=true]');if(b)active=b.textContent==='Visor'?'viewer':b.textContent==='Inventario'?'inventory':'plan';}else if(!output.classList.contains('hidden')){const b=document.querySelector('#tabs [data-tab].active');active=b?.dataset.tab==='persp'?'viewer':b?.dataset.tab==='inventory'?'inventory':b?.dataset.tab==='plan'?'plan':'';}else active='';mark();}
+ new MutationObserver(syncFromTabs).observe(document.getElementById('tabs'),{subtree:true,attributes:true,attributeFilter:['class']});
+ new MutationObserver(syncFromTabs).observe(mapBox,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden','aria-pressed']});
+ new MutationObserver(syncFromTabs).observe(output,{attributes:true,attributeFilter:['class']});
+ function select(key,scroll=false){
+  if(currentLeft()){const label=key==='viewer'?'Visor':key==='inventory'?'Inventario':'Plano';const b=[...mapBox.querySelectorAll('.ws-tabs button')].find(x=>x.textContent===label);b?.click();if(key==='viewer'){const open=Array.from(mapBox.querySelectorAll('button')).find(b=>b.textContent==='Abrir vista del conductor · cierre izquierdo');open?.click();}}
+  else if(!output.classList.contains('hidden')){const id=key==='viewer'?'persp':key;document.querySelector('#tabs [data-tab="'+id+'"]')?.click();if(key==='viewer')preferReal?.();}
+  active=key;mark();if(scroll&&media.matches)result.scrollIntoView({block:'start',behavior:'smooth'});
+ }
+ function updateHeading(){const road=document.getElementById('road').value,pk=document.getElementById('pk').value,end=document.getElementById('geoEnd').value,kind=document.getElementById('case').value;heading.textContent=road+(pk?' · '+pk+(end?' → '+end:''):'')+' · '+(kind==='left'?'Cierre izquierdo':kind==='right'?'Cierre derecho':'Actuación');provTitle();}
+ function showResult(reset=true){available=true;back.hidden=true;updateHeading();main.classList.add('ws-mobile-result');if(media.matches){if(reset&&!output.classList.contains('hidden'))select('plan');else syncFromTabs();if(reset)result.scrollIntoView({block:'start',behavior:'smooth'});}else syncFromTabs();}
+ function showForm(){main.classList.remove('ws-mobile-result');first.open=true;back.hidden=!available;try{stop();}catch(_){}if(media.matches)config.scrollIntoView({block:'start',behavior:'smooth'});}
+ back.addEventListener('click',()=>{if(available)showResult(false);});
+ const dirty=()=>{available=false;back.hidden=true;};form.addEventListener('input',dirty,true);form.addEventListener('change',dirty,true);form.addEventListener('reset',()=>{dirty();showForm();});
+ function adapt(){prov.open=!media.matches;planDetails.open=!media.matches;invDetails.open=!media.matches;if(media.matches){first.open=true;geoBtn.textContent='Generar actuación';}else geoBtn.textContent='Generar y localizar';}
+ media.addEventListener('change',adapt);adapt();
+ // En impresión los detalles se conservan; al volver, recuperar su estado.
+ let printState;window.addEventListener('beforeprint',()=>{printState=[planDetails.open,invDetails.open];planDetails.open=invDetails.open=true;});window.addEventListener('afterprint',()=>{if(printState){[planDetails.open,invDetails.open]=printState;printState=null;}});
+ form.addEventListener('submit',()=>{if(document.getElementById('case').value!=='left'&&form.checkValidity()&&!main.classList.contains('hidden'))showResult();});
+ return {showResult,showForm,select};
+}
+
 function init(){
  const form=document.querySelector('#rightMain .config form');if(!form||document.getElementById('geoSection'))return;
  const first=form.querySelector('details');
@@ -2091,6 +2196,7 @@ function init(){
  const leftOption=[...caseSelect.options].find(o=>o.value==='left');
  if(leftOption)leftOption.textContent='Autovía · 2+2 · carril izquierdo (prediseño)';
  const laneNav=document.getElementById('openRight');if(laneNav)laneNav.textContent='Autovía · cierres de carril';
+ let mobileUi=null;
  const leftSelected=()=>caseSelect.value==='left';
  const medianInput=document.getElementById('median'),medianField=document.createElement('div');medianField.className='no-print';
  medianField.innerHTML='<label for="leftMedianUse">Espacio adicional utilizable desde el arcén interior (m)</label><input id="leftMedianUse" type="number" min="0" max="10" step="0.05" placeholder="Automático: hasta media mediana"><div class="hint" id="leftMedianHint"></div>';
@@ -2141,11 +2247,14 @@ function init(){
    const title=document.createElement('h3');title.textContent=road+' · '+formatPK(a)+' → '+formatPK(b)+' · carril izquierdo';out.append(title);
    const ws=leftWorkspace(out,m,p,rawNorm,signConfig,category);
    drawLateralDraft(ws.plan,m,a,dir,ws.inventory);
+   ws.plan.firstElementChild?.classList.add('ws-left-drawing');
+   const fit=document.createElement('button');fit.type='button';fit.className='secondary no-print';fit.textContent='Ajustar plano';fit.addEventListener('click',()=>{const on=document.body.classList.toggle('mobileFit');fit.textContent=on?'Ver a tamaño detalle':'Ajustar plano';fit.setAttribute('aria-pressed',String(on));});fit.style.margin='4px 0';ws.plan.firstElementChild?.before(fit);
    renderLeftSignals(ws.inventory,m,p,a,dir,rawNorm,signConfig,category);
    leftCurrent={version:1,values:formValues(),proposal:snapshot,rows:p.rows.map(r=>r.s),panels:m.panels.map(q=>q.s),calibration:{uniform:0,points:[]}};
    attachLeftEditor(ws.plan,m,p,baseM,baseP,a,dir,next=>generateLeft(locate,null,next),()=>generateLeft(locate));
    if(edit&&!expectedProposal)ws.plan.lastElementChild.open=true;
    status.textContent=m.panels.every(p=>p.fit)&&!badSigns?'Prediseño · revisión técnica pendiente.':'Prediseño · hay paneles o señales que no caben.';
+   mobileUi?.showResult(!resumeView);
    if(!locate)return true;
    if(!/^\d{1,2}$/.test(raw)||Number(raw)<1||Number(raw)>52)throw Error('Código INE inválido.');
    const low=Math.floor(Math.min(...bounds)/1000),high=Math.ceil(Math.max(...bounds)/1000),kms=Array.from({length:high-low+1},(_,i)=>low+i);
@@ -2185,7 +2294,7 @@ function init(){
    function launch(){if(launched||c.signal.aborted)return;launched=true;attachDriverView(slot,context,driver.proposal,a,dir,driver.model,c.signal,saveView,resumeView);}
    viewer.addEventListener('toggle',()=>{if(viewer.open)launch();});
    open.addEventListener('click',()=>{viewer.open=true;launch();viewer.scrollIntoView({block:'start',behavior:'smooth'});});
-   if(resumeView){ws.select('viewer');viewer.open=true;launch();viewer.scrollIntoView({block:'start'});}
+   if(resumeView){ws.select('viewer');viewer.open=true;launch();viewer.scrollIntoView({block:'start'});}else if(!ws.viewer.hidden){viewer.open=true;launch();}
    status.textContent='Prediseño localizado · '+(m.panels.some(p=>!p.fit)||badSigns?'Hay paneles o señales que no caben. ':'')+'Vista del conductor disponible. Revisar espacio, visibilidad y señalización completa.';
    return true;
   }catch(e){if(rev===revision)status.textContent=(e.name==='AbortError'?'IGN: consulta cancelada o tiempo agotado.':e.message)+' · No apto para implantación.';}finally{clearTimeout(timer);if(rev===revision){btn.disabled=false;if(!resumeView&&matchMedia('(max-width:850px)').matches&&!mapBox.hidden)mapBox.scrollIntoView({block:'start',behavior:'smooth'});}}
@@ -2209,7 +2318,8 @@ function init(){
  if(!proposal||proposal.road!==road||proposal.pk!==fields[1].value||proposal.dir!==dir||proposal.len!==len||Number(length.value)!==len){
   length.value=String(len);build();proposal=activeProposal();
  }
- if(!proposal||proposal.road!==road||proposal.pk!==fields[1].value||proposal.dir!==dir||proposal.len!==len)throw Error('No hay una propuesta válida de cierre derecho. Consulta los avisos del cálculo.');
+ if(!proposal||proposal.road!==road||proposal.pk!==fields[1].value||proposal.dir!==dir||proposal.len!==len){mobileUi?.showResult(false);throw Error('No hay una propuesta válida de cierre derecho. Consulta los avisos del cálculo.');}
+ mobileUi?.showResult(!returning?.view);
  signature=JSON.stringify(proposal);
  calibration=validatedCalibration(returning?.calibration??priorCal,proposal);
  const bounds=[a+dir*proposal.start,a+dir*proposal.end];
@@ -2259,6 +2369,7 @@ function init(){
    const model=M;let started=false;
    launchDriver=()=>{if(started)return;started=true;attachDriverView(real,context,proposal,a,dir,model,c.signal,saveStreetSession,returning?.view);};
    mode.options[1].disabled=false;mode.options[1].textContent='Geometría real · experimental';
+   if(matchMedia('(max-width:850px)').matches&&document.querySelector('#tabs [data-tab=persp].active')&&!returning?.view){mode.value='real';switchDriver();}
    const open=document.createElement('button');open.type='button';open.className='secondary';open.textContent='Abrir vista del conductor · geometría real';open.style.cssText='width:100%;margin:8px 0;min-height:44px';
    open.addEventListener('click',()=>{tab('persp');mode.value='real';switchDriver();persp.scrollIntoView({block:'start',behavior:'smooth'});});out.prepend(open);
   }
@@ -2368,6 +2479,7 @@ function init(){
  window.addEventListener('storage',e=>{if(e.key===PROJECT_KEY)reloadProjects();});
  reloadProjects();
  simplifyWorkspace(form,first,section,output,mapBox,projectBox);
+ mobileUi=mobileWorkspace(form,first,section,output,mapBox,projectBox,()=>{if(launchDriver&&mode.value!=='real'){mode.value='real';switchDriver();}});
  const stored=readStreetSession();
  if(stored){try{
   if(stored.kind==='left'){
