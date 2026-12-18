@@ -2222,7 +2222,54 @@ function simplifyEntry(form,first,section,projectBox){
  const actions=form.querySelector(':scope > .buttons');if(actions)advanced.append(actions);
  const hint=[...form.querySelectorAll(':scope > .hint')].find(x=>x.textContent.includes('valores precargados'));if(hint)advanced.append(hint);
  const catalog=document.createElement('button');catalog.type='button';catalog.className='secondary entry-catalog';catalog.textContent='Catálogo de casos';catalog.style.cssText='width:100%;margin:8px 0 0;min-height:44px';catalog.addEventListener('click',()=>document.getElementById('openCatalog')?.click());advanced.append(catalog);
- advanced.open=false;first.open=true;
+ advanced.open=false;first.open=true;applyRceEntry(form,first,advanced,projectBox,btn,status);
+}
+
+function applyRceEntry(form,first,advanced,projectBox,btn,status){
+ first.classList.add('rce-entry-card');
+ projectBox.classList.add('rce-projects');
+ first.after(btn,status);
+ const style=document.createElement('style');style.id='rce-identity';style.textContent=`
+ :root{background:#f1f5f9;color:#10243d;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+ body{background:#f1f5f9}
+ header{background:#10243d;gap:12px}
+ header .rce-brand-logo{width:62px;height:62px;flex:none;object-fit:contain;display:block}
+ header .rce-brand-copy{min-width:0}
+ header .rce-brand-copy h1{letter-spacing:-.4px;font-weight:750}
+ header .rce-brand-copy p{color:#cad9e9}
+ #rightMain #geoLocate{background:#f0e513!important;color:#10243d!important;border:1px solid #e6dc16;font-weight:750;border-radius:10px;box-shadow:none}
+ #rightMain #geoLocate:disabled{opacity:.6}
+ #rightMain .rce-entry-card input:not([type=range]):not([type=checkbox]),#rightMain .rce-entry-card select{border:1px solid #aebed0;border-radius:9px;color:#10243d;background:#fff;min-height:44px}
+ #rightMain .rce-entry-card input:focus,#rightMain .rce-entry-card select:focus,#rightMain #geoLocate:focus-visible,#rightMain #wsAdvanced>summary:focus-visible,#rightMain .rce-projects>summary:focus-visible{outline:3px solid #317ac6;outline-offset:2px}
+ #rightMain #wsAdvanced,#rightMain .rce-projects{background:#fff;border:1px solid #dbe3eb;border-radius:12px}
+ #rightMain #wsAdvanced>summary,#rightMain .rce-projects>summary{color:#10243d;font-weight:700;list-style:none!important;display:flex!important;align-items:center;justify-content:space-between;gap:8px;min-height:44px}
+ #rightMain #wsAdvanced>summary::-webkit-details-marker,#rightMain .rce-projects>summary::-webkit-details-marker{display:none}
+ #rightMain #wsAdvanced>summary::after,#rightMain .rce-projects>summary::after{content:"";width:9px;height:9px;border-right:2px solid #51647a;border-bottom:2px solid #51647a;transform:rotate(45deg);margin:0 6px 5px 0;flex:none}
+ #rightMain #wsAdvanced[open]>summary::after,#rightMain .rce-projects[open]>summary::after{transform:rotate(225deg);margin:5px 6px 0 0}
+ @media screen and (max-width:850px){
+  header{padding:12px 14px!important;padding-top:max(12px,env(safe-area-inset-top,0px))!important;gap:8px!important;align-items:center!important}
+  header .rce-brand-logo{width:51px;height:51px}
+  header .rce-brand-copy h1{font-size:21px!important;letter-spacing:-.35px!important;line-height:1.15}
+  header .rce-brand-copy p:not(#pwaState){font-size:11.5px!important;line-height:1.35!important;margin:3px 0 0}
+  header .version{display:none}
+  header #pwaState{font-size:10px!important;line-height:1.25;color:#cad9e9}
+  #rightMain.ws-mobile-shell:not(.ws-mobile-result){padding:14px!important}
+  #rightMain.ws-mobile-shell:not(.ws-mobile-result)>.config{padding:0!important;border:0!important;background:transparent!important}
+  #rightMain.ws-mobile-shell:not(.ws-mobile-result)>.config h2{font-size:26px!important;line-height:1.18;font-weight:750;letter-spacing:-.65px;margin:6px 0 13px!important;color:#10243d}
+  #rightMain.ws-mobile-shell #form>.rce-entry-card{background:#fff!important;border:1px solid #dbe3eb!important;border-radius:14px!important;padding:12px 13px 15px!important;margin:0!important}
+  #rightMain #form>.rce-entry-card label{font-size:14px!important;font-weight:650;color:#10243d!important;margin:10px 0 5px!important}
+  #rightMain #form>.rce-entry-card>label:first-of-type{margin-top:0!important}
+  #rightMain #form>.rce-entry-card .two{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:9px}
+  #rightMain #form>.rce-entry-card .two>*{min-width:0}
+  #rightMain #form>.rce-entry-card input,#rightMain #form>.rce-entry-card select{min-height:46px;font-size:16px}
+  #rightMain.ws-mobile-shell #geoLocate{min-height:53px;font-size:16px;border-radius:11px;margin:12px 0 7px!important}
+  #rightMain #wsAdvanced,#rightMain .rce-projects{padding:5px 13px!important;margin:8px 0!important}
+  #rightMain #wsAdvanced>summary,#rightMain .rce-projects>summary{min-height:46px!important;font-size:15px!important}
+  #rightMain #wsAdvanced[open]>summary,#rightMain .rce-projects[open]>summary{border-bottom:1px solid #dbe3eb;margin-bottom:8px!important}
+ }
+ @media screen and (max-width:350px){header .rce-brand-logo{width:42px;height:42px}header .rce-brand-copy h1{font-size:19px!important}header .rce-brand-copy p:not(#pwaState){font-size:10.5px!important}}
+ @media print{body{background:#fff}}
+ `;document.head.append(style);
 }
 
 function normalizeRoadCode(value){
