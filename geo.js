@@ -2755,3 +2755,79 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 })();
 
 
+
+/* Actualización de la PWA: el identificador de versión se obtiene del script
+   versionado que publica index.html; no requiere mantener otro fichero de versión. */
+(function(){
+ 'use strict';
+ const script=document.currentScript;
+ const currentBuild=script?new URL(script.src,location.href).searchParams.get('v'):'';
+ if(!/^\d{6}$/.test(currentBuild||''))return;
+ let interacted=false,checking=false,lastCheck=0,available=null,reloading=false;
+ const touch=()=>{interacted=true;};
+ for(const event of ['pointerdown','touchstart','keydown','input','change','submit','click'])document.addEventListener(event,touch,{capture:true,passive:true});
+ function safeToReload(){
+  if(interacted||document.hidden)return false;
+  const form=document.getElementById('form'),main=document.getElementById('rightMain');
+  if(!form||!main||main.classList.contains('hidden')||main.classList.contains('ws-mobile-result'))return false;
+  if(['pk','geoEnd'].some(id=>document.getElementById(id)?.value.trim()))return false;
+  // No interrumpir una recuperación de Street View, ni una sesión con almacenamiento inaccesible.
+  try{if(localStorage.getItem('senalobra:streetview:v1'))return false;}catch(_){return false;}
+  return true;
+ }
+ function alreadyAttempted(build){
+  return new URL(location.href).searchParams.get('__senalobra_update')?.split('-')[0]===build;
+ }
+ function renew(build,manual=false){
+  if(reloading)return;
+  if(manual&&!safeToReload()&&!window.confirm('Se recargará SEÑALOBRA. Los proyectos guardados se conservan; los cambios no guardados de la actuación actual pueden perderse. ¿Actualizar ahora?'))return;
+  reloading=true;
+  const next=new URL(location.href);
+  next.searchParams.set('__senalobra_update',build+'-'+Date.now());
+  location.replace(next.href);
+ }
+ function showUpdate(build,version){
+  available={build,version};
+  let notice=document.getElementById('senalobraUpdate');
+  if(!notice){
+   notice=document.createElement('div');notice.id='senalobraUpdate';notice.className='no-print';notice.setAttribute('role','status');
+   notice.style.cssText='display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;padding:8px 12px;margin:6px auto;max-width:1380px;background:#e8f1f8;border:1px solid #b1c9da;border-radius:8px;color:#142c42;font:600 13px/1.35 system-ui,sans-serif;box-sizing:border-box';
+   const message=document.createElement('span');message.dataset.updateMessage='';
+   const button=document.createElement('button');button.type='button';button.textContent='Actualizar';button.style.cssText='min-height:44px;padding:8px 14px;border:0;border-radius:7px;background:#173e62;color:#fff;font:600 14px system-ui,sans-serif;cursor:pointer';
+   button.addEventListener('click',()=>{if(available)renew(available.build,true);});notice.append(message,button);
+   const header=document.querySelector('header');if(header)header.after(notice);else document.body.prepend(notice);
+  }
+  notice.querySelector('[data-update-message]').textContent='SEÑALOBRA '+version+' disponible. Guarda los cambios antes de actualizar.';
+ }
+ async function check(force=false){
+  if(checking||reloading||document.hidden||navigator.onLine===false||(!force&&Date.now()-lastCheck<15000))return;
+  checking=true;lastCheck=Date.now();
+  const ac=new AbortController(),timeout=setTimeout(()=>ac.abort(),10000);
+  try{
+   // Consultar el propio cargador publicado, fuera de la caché HTTP y del modo sin conexión.
+   const url=new URL('index.html',location.href);url.searchParams.set('__senalobra_check',String(Date.now()));
+   const response=await fetch(url.href,{cache:'no-store',signal:ac.signal,credentials:'same-origin'});
+   if(!response.ok)return;
+   const source=await response.text();
+   const build=source.match(/geo\.js\?v=(\d{6})/)?.[1],version=source.match(/Versión (\d+\.\d+\.\d+(?:\.\d+)?)/)?.[1];
+   if(!build||!version||Number(build)<=Number(currentBuild))return;
+   if(safeToReload()&&!alreadyAttempted(build)){renew(build);return;}
+   showUpdate(build,version);
+  }catch(_){/* Sin red: mantener la aplicación local, sin mensajes ni recargas. */}
+  finally{clearTimeout(timeout);checking=false;}
+ }
+ function onWake(force=false){
+  if(document.hidden)return;
+  if('serviceWorker' in navigator){navigator.serviceWorker.getRegistration().then(r=>r?.update()).catch(()=>{});}
+  void check(force);
+ }
+ function start(){
+  onWake(true);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)onWake();});
+  window.addEventListener('pageshow',()=>onWake());
+  window.addEventListener('focus',()=>onWake());
+  window.addEventListener('online',()=>onWake(true));
+  setInterval(()=>{if(!document.hidden)onWake();},240000);
+ }
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
+})();
