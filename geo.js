@@ -1819,7 +1819,7 @@ function leftSignalSides(row,m,c,category){
 }
 function renderLeftSignals(out,m,p,a,dir,raw,c,category){
  const f=n=>Number(n).toFixed(2).replace('.',','),pk=s=>formatPK(Math.round(a+dir*s));
- const heading=document.createElement('h3');heading.textContent='Señalización vertical · secuencia de estudio';out.firstElementChild.after(heading);
+ const heading=document.createElement('h3');heading.textContent='Señalización vertical · secuencia de estudio';out.append(heading);
  const info=document.createElement('p');info.className='notice';info.textContent='Adaptación propia al cierre interior conforme al supuesto general de la 8.3-IC. Secuencia inicial 100/80 km/h de ensayo y márgenes propuestos: no es una lámina oficial del Manual ni una solución aprobada. TR-500 condicionado a la restitución de la ordenación previa.';heading.after(info);
  const tableWrap=document.createElement('div');tableWrap.style.overflowX='auto';
  const table=document.createElement('table');table.style.minWidth='560px';table.innerHTML='<thead><tr><th>Estación</th><th>Señal</th><th>PK</th><th>Interior</th><th>Exterior</th></tr></thead>';
@@ -1840,7 +1840,7 @@ function renderLeftSignals(out,m,p,a,dir,raw,c,category){
  });
  table.append(tb);tableWrap.append(table);info.after(tableWrap);
  const summary=document.createElement('p');summary.className='hint';summary.textContent=p.rows.length+' estaciones · '+p.rows.reduce((n,r)=>n+r.qty,0)+' señales verticales de ensayo · '+p.rows.reduce((n,r)=>n+leftSignalSides(r,m,c,category).filter(q=>q.fit).length,0)+' con encaje teórico. Las parejas se dibujan en ambas columnas. Interior: arcén '+f(m.inside)+' m + '+f(c.innerExtra??0)+' m ('+c.innerSource+'). Exterior: arcén y espacio adicional declarado. No se acredita terreno útil, barreras, taludes ni obstáculos.';tableWrap.after(summary);
- const checks=document.createElement('h3');checks.textContent='Comprobaciones y condiciones pendientes';summary.after(checks);
+ const technical=document.createElement('details');technical.className='configGroup';const checks=document.createElement('summary');checks.textContent='Detalles técnicos y condiciones pendientes';technical.append(checks);out.append(technical);
  const list=document.createElement('ul');
  const pairs=[
   '§3.3–3.4 · VA '+(raw.vaKnown?'declarada: ':'no medida; ensayo: ')+raw.va+' km/h. Deceleración '+raw.decel+' km/h/s; rasante horizontal. TP-18 → TR-301 (100): '+p.firstGap+' m (cálculo '+f(p.firstRequired)+' m); 100 → 80: '+p.secondGap+' m (cálculo '+f(p.secondRequired)+' m). Verificar visibilidad sucesiva y velocidad real.',
@@ -1853,14 +1853,14 @@ function renderLeftSignals(out,m,p,a,dir,raw,c,category){
   ...(p.rows.some((r,i)=>i>0&&r.s-p.rows[i-1].s<50)?['Hay estaciones próximas entre sí: revisar separación y soportes antes de adoptar.']:[]),
   ...(raw.hours===null?['Duración no definida: confirmar carácter diurno y de corta duración.']:[])
  ];
- for(const s of pairs){const li=document.createElement('li');li.textContent=s;list.append(li);}checks.after(list);
+ for(const s of pairs){const li=document.createElement('li');li.textContent=s;list.append(li);}technical.append(list);
  const refs=document.createElement('p');refs.className='hint';
  const link=document.createElement('a');link.href='https://www.boe.es/buscar/doc.php?id=BOE-A-1987-21608';link.target='_blank';link.rel='noopener';link.textContent='8.3-IC (BOE)';
  const ex=document.createElement('a');ex.href='https://cdn.fomento.gob.es/portal-web-drupal/49-M-14700/3/anejo_10_soluciones_al_trafico_fiii_v04_14-m114700-3.pdf';ex.target='_blank';ex.rel='noopener';ex.textContent='Anejo 10, §2.3.4, proyecto A-2 (ejemplo de adaptación parcial de 3.5.1)';
  refs.append(link,document.createTextNode(' · '),ex);list.after(refs);
 }
 
-function drawLateralDraft(out,m,a,dir){
+function drawLateralDraft(out,m,a,dir,inventory=out){
  const {inside,outside,w,start,end,len,finish}=m;
  const h=310,W=820,min=start-Math.max(25,(finish-start)*.07),max=finish+Math.max(25,(finish-start)*.07);
  const x=s=>48+724*(s-min)/(max-min),y=z=>62+162*(z+inside)/(2*w+inside+outside);
@@ -1883,11 +1883,91 @@ function drawLateralDraft(out,m,a,dir){
  const note=document.createElement('p');note.className='hint';note.textContent='Planta esquemática, escala transversal exagerada. Naranja: zona excluida y conos de ensayo; rojo: obra; !: panel cuya envolvente no cabe. No se representa la preseñalización.';out.append(note);
  const metrics=document.createElement('div');metrics.className='metrics';metrics.style.gridTemplateColumns='repeat(auto-fit,minmax(115px,1fr))';
  for(const [name,value] of [['Carril abierto',left?'Derecho':'Izquierdo'],['Transición',m.taper+' m'],['Ámbito geométrico',(finish-start)+' m'],['Conos de ensayo',String(m.cones.length)],['Paneles que caben',m.panels.filter(q=>q.fit).length+' / '+m.panels.length]]){const el=document.createElement('div');el.className='metric';const b=document.createElement('strong');b.textContent=value;const t=document.createElement('div');t.textContent=name;el.append(b,t);metrics.append(el);}out.append(metrics);
- const head=document.createElement('h3');head.textContent='Comprobación de espacio para paneles';out.append(head);
- const msg=document.createElement('p');msg.className='hint';msg.textContent='Panel '+m.panelCode+' · chevrones hacia la '+(left?'derecha':'izquierda')+' · ancho de envolvente '+f(m.half*2)+' m. Se usa solo el arcén adyacente, sin invadir la mediana. Conos: separación de ensayo '+f(m.transitionGap)+' m en cuña y '+f(m.longGap)+' m en tramo longitudinal.';out.append(msg);
+ const head=document.createElement('h3');head.textContent='Paneles direccionales · inventario y encaje';inventory.append(head);
+ const msg=document.createElement('p');msg.className='hint';msg.textContent='Panel '+m.panelCode+' · chevrones hacia la '+(left?'derecha':'izquierda')+' · ancho de envolvente '+f(m.half*2)+' m. Se usa solo el arcén adyacente, sin invadir la mediana. Conos: separación de ensayo '+f(m.transitionGap)+' m en cuña y '+f(m.longGap)+' m en tramo longitudinal.';inventory.append(msg);
  const wrap=document.createElement('div');wrap.style.overflowX='auto';const table=document.createElement('table');
- table.innerHTML='<thead><tr><th>Panel de ensayo</th><th>PK</th><th>Encaje transversal</th></tr></thead><tbody>'+m.panels.map((p,i)=>'<tr><td>P'+(i+1)+'</td><td>'+pk(p.s)+'</td><td>'+ (p.fit?'Cabe en sección teórica':'NO CABE · revisar espacio y solución')+'</td></tr>').join('')+'</tbody>';wrap.append(table);out.append(wrap);
+ table.innerHTML='<thead><tr><th>Panel de ensayo</th><th>PK</th><th>Encaje transversal</th></tr></thead><tbody>'+m.panels.map((p,i)=>'<tr><td>P'+(i+1)+'</td><td>'+pk(p.s)+'</td><td>'+ (p.fit?'Cabe en sección teórica':'NO CABE · revisar espacio y solución')+'</td></tr>').join('')+'</tbody>';wrap.append(table);inventory.append(wrap);
  const warning=document.createElement('p');warning.className='notice';warning.textContent='Pendiente: idoneidad de la secuencia de estudio y del número y posición de paneles, anchura libre real, visibilidad, acceso a la zona de obra, balizamiento longitudinal según riesgo y solución de recuperación. No es un esquema normativo completo, ni medición contractual, ni autorización de implantación.';out.append(warning);
+}
+
+
+function leftWorkspace(out,m,p,raw,c,category){
+ const alert=document.createElement('div');alert.className='ws-alert';
+ const omitted=m.panels.filter(q=>!q.fit).length, signs=p.rows.reduce((n,r)=>n+leftSignalSides(r,m,c,category).filter(q=>!q.fit).length,0);
+ const caption=document.createElement('strong');caption.textContent='Avisos automáticos · prediseño';
+ const reasons=document.createElement('ul');
+ for(const t of [...(omitted?[omitted+' paneles sin encaje en la sección de ensayo.']:[]),...(signs?[signs+' señales sin encaje en la sección de ensayo.']:[]),...(raw.clearWidth===null?['Anchura libre real desconocida.']:[]),...(!raw.vaKnown?['Velocidad de aproximación no medida.']:[]),...(raw.risk==='unknown'?['Riesgo sin evaluar: balizamiento longitudinal no resuelto.']:[]),'Visibilidad y condiciones reales no verificadas. No apto para implantación.']){const li=document.createElement('li');li.textContent=t;reasons.append(li);}
+ alert.append(caption,reasons);if(omitted||signs)alert.classList.add('ws-critical');out.append(alert);
+ const nav=document.createElement('div');nav.className='ws-tabs no-print';nav.setAttribute('role','group');nav.setAttribute('aria-label','Resultados del cierre izquierdo');
+ const sections={},buttons={};
+ function select(key){for(const k of Object.keys(sections)){sections[k].hidden=k!==key;buttons[k].classList.toggle('active',k===key);buttons[k].setAttribute('aria-pressed',String(k===key));}}
+ for(const [key,label] of [['plan','Plano'],['viewer','Visor'],['inventory','Inventario']]){
+  const b=document.createElement('button');b.type='button';b.textContent=label;b.className='secondary';b.addEventListener('click',()=>select(key));nav.append(b);buttons[key]=b;
+  sections[key]=document.createElement('section');sections[key].className='ws-left-section';
+ }
+ out.append(nav,...Object.values(sections));select('plan');
+ sections.viewer.textContent='Genera y localiza la actuación para abrir el visor sobre el eje real de la calzada.';
+ const h=document.createElement('h3');h.textContent='Elementos necesarios · estimación preliminar';sections.inventory.append(h);
+ const metrics=document.createElement('div');metrics.className='metrics';
+ const groups=new Map();
+ for(const r of p.rows){const key=assets[r.key].code+(r.value?' · '+r.value+' km/h':'');groups.set(key,(groups.get(key)||0)+r.qty);}
+ groups.set(m.panelCode,m.panels.length);groups.set('TB-6 · conos de ensayo',m.cones.length);
+ const table=document.createElement('table');table.innerHTML='<thead><tr><th>Elemento</th><th>Unidades previstas</th></tr></thead>';const body=table.createTBody();
+ for(const [label,count] of groups){const tr=body.insertRow();tr.insertCell().textContent=label;tr.insertCell().textContent=String(count);}
+ sections.inventory.append(table);const hint=document.createElement('p');hint.className='hint';hint.textContent='Incluye elementos previstos aunque no quepan en la sección de ensayo. Balizamiento definitivo pendiente según riesgo; no es una medición contractual.';sections.inventory.append(hint);
+ return {...sections,select};
+}
+function simplifyWorkspace(form,first,section,output,mapBox,projectBox){
+ const style=document.createElement('style');style.textContent=`
+ #rightMain .ws-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:12px 0}
+ #rightMain .ws-tabs button{min-height:44px;font-weight:700;white-space:normal;padding:8px;min-width:0}
+ #rightMain .ws-tabs button.active{background:#173e62;color:#fff;border-color:#173e62}
+ #rightMain .ws-tabs details{grid-column:1/-1;margin:0;font-size:13px;border:0;padding:0}
+ #rightMain .ws-tabs details summary{cursor:pointer;color:#526373;padding:7px 0;font-weight:600}
+ #rightMain .ws-more{display:flex;flex-wrap:wrap;gap:6px}
+ #rightMain .ws-more button{min-height:36px;font-size:12px;font-weight:500;flex:1}
+ #rightMain .ws-alert{border:1px solid #e7c56e;background:#fff8e6;color:#604610;border-radius:8px;padding:10px 12px;margin:8px 0;line-height:1.45;font-size:13px}
+ #rightMain .ws-alert.ws-critical{border-color:#e0a1a1;background:#fff1f1;color:#842525}
+ #rightMain .ws-alert ul{margin:5px 0 0;padding-left:19px}
+ #rightMain .ws-alert button{margin-top:7px;min-height:36px}
+ #rightMain #wsAdvanced>summary{font-size:13px}
+ #rightMain .ws-left-section[hidden],#rightMain .ws-alert[hidden]{display:none!important}
+ #rightMain #geoLocate{width:100%;margin-top:10px}
+ #rightMain .ws-actions{display:grid;grid-template-columns:1fr!important;gap:5px}
+ #rightMain .ws-actions button{min-height:40px}
+ #rightMain #geoStatus:empty{display:none}
+ @media print{#rightMain .ws-tabs{display:none!important}#rightMain .ws-alert{break-inside:avoid}}
+ `;document.head.append(style);
+ const regime=document.getElementById('regime');if(regime&&regime.previousElementSibling?.tagName==='LABEL'){const label=regime.previousElementSibling;label.textContent='Horario / régimen';first.insertBefore(label,section);first.insertBefore(regime,section);}
+ first.querySelector('summary').textContent='Localización y actuación';first.open=true;
+ const topDetails=Array.from(form.children).filter(el=>el.tagName==='DETAILS'&&el!==first);
+ const advanced=document.createElement('details');advanced.id='wsAdvanced';advanced.className='configGroup';const a=document.createElement('summary');a.textContent='Ajustes avanzados · hipótesis de cálculo';advanced.append(a);
+ const hint=document.createElement('p');hint.className='hint';hint.textContent='Modifica únicamente los valores que conozcas. Los valores precargados son hipótesis, no mediciones reales.';advanced.append(hint);
+ if(topDetails.length){form.insertBefore(advanced,topDetails[0]);for(const d of topDetails){d.open=false;advanced.append(d);}}
+ const geoBtn=document.getElementById('geoLocate'),province=document.getElementById('geoProvince');const geoRow=geoBtn.parentNode;
+ geoRow.style.gridTemplateColumns='1fr';const label=province.parentNode.querySelector('label');if(label)label.textContent='Provincia (código INE)';
+ geoBtn.textContent='Generar y localizar';const buttons=form.querySelector(':scope > .buttons');if(buttons){buttons.classList.add('ws-actions');const submit=buttons.querySelector('button[type=submit]');if(submit){submit.classList.add('secondary');submit.textContent='Generar plano sin mapa';}const reset=document.getElementById('reset');if(reset){reset.textContent='Restablecer ejemplo';advanced.append(reset);}}
+ form.after(projectBox);
+ const tabs=document.getElementById('tabs');if(!tabs)return;
+ tabs.classList.add('ws-tabs');const list=Array.from(tabs.querySelectorAll('[data-tab]'));
+ const more=document.createElement('details'),summary=document.createElement('summary'),extra=document.createElement('div');summary.textContent='Láminas, detalles técnicos y fuentes';extra.className='ws-more';more.append(summary,extra);
+ const names={plan:'Plano',persp:'Visor',inventory:'Inventario',sheets:'Láminas / PDF',checks:'Detalles técnicos',library:'Biblioteca',sources:'Fuentes'};
+ for(const id of ['plan','persp','inventory','sheets','checks','library','sources']){const b=list.find(b=>b.dataset.tab===id);if(!b)continue;b.textContent=names[id];if(['plan','persp','inventory'].includes(id))tabs.append(b);else extra.append(b);}
+ tabs.append(more);
+ const alert=document.createElement('div');alert.className='ws-alert';alert.hidden=true;alert.setAttribute('role','status');alert.setAttribute('aria-live','polite');output.insertBefore(alert,tabs);
+ const refresh=()=>{
+  const checks=document.getElementById('checksBody');
+  if(!checks||output.classList.contains('hidden')||!M){alert.hidden=true;return;}
+  const critical=[...checks.querySelectorAll('.critical')].map(e=>e.textContent.replace(/^✕\\s*/,'')),warn=checks.querySelectorAll('.warn').length;
+  const report=typeof normReport==='function'?normReport(M):[];
+  const moreCritical=report.filter(r=>r.status==='critical').map(r=>'§'+r.ref+' · '+r.detail);
+  const title=document.createElement('strong');title.textContent='Avisos automáticos · '+(critical.length||moreCritical.length?'incidencias del modelo':'condiciones pendientes de confirmar');
+  const ul=document.createElement('ul');for(const t of [...new Set([...critical,...moreCritical]),'Visibilidad, espacio y condiciones reales sin verificar. No apto para implantación.']){const li=document.createElement('li');li.textContent=t;ul.append(li);}
+  const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent='Ver detalles técnicos ('+warn+' avisos del modelo)';b.addEventListener('click',()=>{more.open=true;tab('checks');});
+  alert.replaceChildren(title,ul,b);alert.classList.toggle('ws-critical',!!(critical.length||moreCritical.length));alert.hidden=false;
+ };
+ const checks=document.getElementById('checksBody');if(checks)new MutationObserver(refresh).observe(checks,{childList:true,subtree:true,characterData:true});
+ new MutationObserver(refresh).observe(output,{attributes:true,attributeFilter:['class']});refresh();
 }
 
 function init(){
@@ -2059,11 +2139,12 @@ function init(){
    mapBox.querySelector('summary').textContent='Cierre izquierdo · señalización y geometría';
    mapBox.hidden=false;mapBox.open=true;
    const title=document.createElement('h3');title.textContent=road+' · '+formatPK(a)+' → '+formatPK(b)+' · carril izquierdo';out.append(title);
-   drawLateralDraft(out,m,a,dir);
-   renderLeftSignals(out,m,p,a,dir,rawNorm,signConfig,category);
+   const ws=leftWorkspace(out,m,p,rawNorm,signConfig,category);
+   drawLateralDraft(ws.plan,m,a,dir,ws.inventory);
+   renderLeftSignals(ws.inventory,m,p,a,dir,rawNorm,signConfig,category);
    leftCurrent={version:1,values:formValues(),proposal:snapshot,rows:p.rows.map(r=>r.s),panels:m.panels.map(q=>q.s),calibration:{uniform:0,points:[]}};
-   attachLeftEditor(out,m,p,baseM,baseP,a,dir,next=>generateLeft(locate,null,next),()=>generateLeft(locate));
-   if(edit&&!expectedProposal)out.lastElementChild.open=true;
+   attachLeftEditor(ws.plan,m,p,baseM,baseP,a,dir,next=>generateLeft(locate,null,next),()=>generateLeft(locate));
+   if(edit&&!expectedProposal)ws.plan.lastElementChild.open=true;
    status.textContent=m.panels.every(p=>p.fit)&&!badSigns?'Prediseño · revisión técnica pendiente.':'Prediseño · hay paneles o señales que no caben.';
    if(!locate)return true;
    if(!/^\d{1,2}$/.test(raw)||Number(raw)<1||Number(raw)>52)throw Error('Código INE inválido.');
@@ -2083,12 +2164,12 @@ function init(){
    if(rev!==revision||c.signal.aborted||!leftSelected())return;
    const pts=[a,b].map(pk=>({...pointAtPK(axis,pk),pk}));
    const stages=[['Preseñalización',p.start,m.start,'#facc15'],['Transición',m.start,m.end,'#f97316'],['Resguardo',m.end,0,'#fb923c'],['Obra',0,len,'#ef4444'],['Recuperación',len,p.end,'#22c55e']].filter(t=>t[2]>t[1]);
-   const heading=document.createElement('h3');heading.textContent='Ámbito de señalización sobre ortofoto';out.append(heading);
-   showMap(out,pts,axis,{stages:stages.map(([label,l,h,color])=>({label,color,line:axisSlice(axis,a+dir*l,a+dir*h)})),markers:p.rows.map((row,i)=>({number:i+1,items:[{label:'S'+String(i+1).padStart(2,'0'),name:assets[row.key].code+(row.value?' '+row.value:'')+(row.qty===2?' · pareja interior/exterior':' · exterior')}],...pointAtPK(axis,a+dir*row.s)}))},null,false,'PNOA / IGN · amarillo preseñalización, naranja transición / resguardo, rojo obra, verde recuperación y salida; azul calzada opuesta si disponible. Los números agrupan las parejas interior/exterior en una estación (salvo fin); no son posiciones transversales aprobadas.');
+   const heading=document.createElement('h3');heading.textContent='Ámbito de señalización sobre ortofoto';ws.plan.append(heading);
+   showMap(ws.plan,pts,axis,{stages:stages.map(([label,l,h,color])=>({label,color,line:axisSlice(axis,a+dir*l,a+dir*h)})),markers:p.rows.map((row,i)=>({number:i+1,items:[{label:'S'+String(i+1).padStart(2,'0'),name:assets[row.key].code+(row.value?' '+row.value:'')+(row.qty===2?' · pareja interior/exterior':' · exterior')}],...pointAtPK(axis,a+dir*row.s)}))},null,false,'PNOA / IGN · amarillo preseñalización, naranja transición / resguardo, rojo obra, verde recuperación y salida; azul calzada opuesta si disponible. Los números agrupan las parejas interior/exterior en una estación (salvo fin); no son posiciones transversales aprobadas.');
    const driver=leftDriverModel(m,p,road,category,signConfig,v,sel);
    const viewer=document.createElement('details');viewer.className='configGroup';const summary=document.createElement('summary');summary.textContent='Vista del conductor · geometría real del cierre izquierdo';viewer.append(summary);
-   const slot=document.createElement('div');viewer.append(slot);heading.before(viewer);
-   const open=document.createElement('button');open.type='button';open.className='secondary';open.textContent='Abrir vista del conductor · cierre izquierdo';open.style.cssText='width:100%;margin:8px 0;min-height:44px';out.prepend(open);
+   const slot=document.createElement('div');viewer.append(slot);ws.viewer.replaceChildren(viewer);
+   const open=document.createElement('button');open.type='button';open.className='secondary';open.textContent='Abrir vista del conductor · cierre izquierdo';open.style.cssText='width:100%;margin:8px 0;min-height:44px';ws.viewer.prepend(open);
    let launched=false;
    const context=async()=>{
     const ac=new AbortController(),cancel=()=>ac.abort();
@@ -2104,16 +2185,17 @@ function init(){
    function launch(){if(launched||c.signal.aborted)return;launched=true;attachDriverView(slot,context,driver.proposal,a,dir,driver.model,c.signal,saveView,resumeView);}
    viewer.addEventListener('toggle',()=>{if(viewer.open)launch();});
    open.addEventListener('click',()=>{viewer.open=true;launch();viewer.scrollIntoView({block:'start',behavior:'smooth'});});
-   if(resumeView){viewer.open=true;launch();viewer.scrollIntoView({block:'start'});}
+   if(resumeView){ws.select('viewer');viewer.open=true;launch();viewer.scrollIntoView({block:'start'});}
    status.textContent='Prediseño localizado · '+(m.panels.some(p=>!p.fit)||badSigns?'Hay paneles o señales que no caben. ':'')+'Vista del conductor disponible. Revisar espacio, visibilidad y señalización completa.';
    return true;
   }catch(e){if(rev===revision)status.textContent=(e.name==='AbortError'?'IGN: consulta cancelada o tiempo agotado.':e.message)+' · No apto para implantación.';}finally{clearTimeout(timer);if(rev===revision){btn.disabled=false;if(!resumeView&&matchMedia('(max-width:850px)').matches&&!mapBox.hidden)mapBox.scrollIntoView({block:'start',behavior:'smooth'});}}
  }
  form.addEventListener('submit',e=>{if(leftSelected()){e.preventDefault();e.stopImmediatePropagation();generateLeft(false,null,leftCurrent);}},true);
- caseSelect.addEventListener('change',()=>{updateLeftMedian();if(leftSelected())showBlocked('Cierre izquierdo seleccionado · pulsa Generar propuesta o Generar y localizar.');});
+ caseSelect.addEventListener('change',()=>{updateLeftMedian();if(leftSelected())showBlocked('Cierre izquierdo seleccionado · pulsa Generar y localizar o Generar plano sin mapa.');});
 
  btn.addEventListener('click',async()=>{
  if(leftSelected()){const current=leftCurrent;await generateLeft(true,null,current);return;}
+ if(document.getElementById('case').value!=='right'||document.getElementById('regime').value!=='short'){form.requestSubmit();return;}
  const returning=resume;resume=null;if(!returning)clearStreetSession();
  const priorCal=signature!==null&&signature===JSON.stringify(activeProposal())?calibration:null;
  invalidate();const rev=revision;btn.disabled=true;const c=new AbortController();controller=c;const timer=setTimeout(()=>c.abort(),75000);
@@ -2183,9 +2265,9 @@ function init(){
 
  }
  const warning=document.createElement('p');warning.className='notice';warning.textContent=plan?'Posiciones longitudinales estimadas sobre el eje IGR-RT por calibración entre hitos. Las parejas se agrupan en una estación en el mapa general. Consulta Implantación georreferenciada para ver sus posiciones transversales teóricas. No verifica visibilidad, obstáculos ni implantación real.': 'Ámbito completo no localizado: '+axisError+'. No se colocan señales sobre un eje incompleto. '+(axis?'Se muestra únicamente el tramo de obra.':'Extremos aproximados por interpolación recta entre hitos.');out.append(warning);
- mapBox.hidden=false;mapBox.open=true;
+ mapBox.hidden=false;mapBox.open=false;
  if(returning?.view&&plan&&persp){tab('persp');mode.value='real';switchDriver();persp.scrollIntoView({block:'start'});}
- else if(matchMedia('(max-width:850px)').matches)mapBox.scrollIntoView({block:'start',behavior:'smooth'});
+ else if(matchMedia('(max-width:850px)').matches)output.scrollIntoView({block:'start',behavior:'smooth'});
  }catch(e){if(rev===revision)status.textContent=e.name==='AbortError'?'IGN: tiempo agotado o consulta cancelada.':'No se pudo localizar (IGN): '+e.message;}finally{clearTimeout(timer);if(rev===revision){btn.disabled=false;}}
  });
  // Gestor local. No se guarda cartografía ni resultados de visibilidad: se reconstruyen al abrir.
@@ -2285,6 +2367,7 @@ function init(){
  form.addEventListener('reset',()=>{activeProjectId=null;pn.value='';reloadProjects('');});
  window.addEventListener('storage',e=>{if(e.key===PROJECT_KEY)reloadProjects();});
  reloadProjects();
+ simplifyWorkspace(form,first,section,output,mapBox,projectBox);
  const stored=readStreetSession();
  if(stored){try{
   if(stored.kind==='left'){
