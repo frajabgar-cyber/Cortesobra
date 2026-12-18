@@ -2075,6 +2075,68 @@ function mobileWorkspace(form,first,section,output,mapBox,projectBox,preferReal)
  return {showResult,showForm,select};
 }
 
+
+function normalizeRoadCode(value){
+ return norm(value).replace(/\s+/g,'').replace(/^([A-Z]+)(\d)/,'$1-$2');
+}
+// Clasificación orientativa por matrícula, no comprobación de la sección en el PK.
+function roadKind(value){
+ const code=normalizeRoadCode(value);
+ if(/^AP-\d{1,2}[A-Z]?$/.test(code)||/^A-(?:[1-8]|11|12|14|15|21|22|23|24|25|26|27|30|31|32|33|35|36|38|40|42|43|44|45|46|47|48|49|50|51|52|54|55|56|57|58|59|60|61|62|63|64|65|66|67|68|70|71|72|73|74|75|76|77|79|80|81|83|91|92[MN]?)$/.test(code))return 'dual';
+ if(/^N-\d{1,3}[A-Z]?$/.test(code))return 'single';
+ return '';
+}
+const roadCases={
+ dual:[['shoulder','Corte de arcén'],['right','Corte de carril derecho'],['left','Corte de carril izquierdo'],['transfer','Transfer · pendiente']],
+ single:[['convShoulder','Corte de arcén · pendiente'],['single','Paso alternativo · pendiente']]
+};
+function caseRoadKind(value){return Object.keys(roadCases).find(k=>roadCases[k].some(x=>x[0]===value))||'';}
+function roadCaseSelector(form,road,caseSelect){
+ const initialCase=caseSelect.value;
+ const box=document.createElement('details');box.id='wsRoadKind';box.className='no-print';
+ const summary=document.createElement('summary');summary.setAttribute('aria-live','polite');
+ const hint=document.createElement('p');hint.className='hint';hint.textContent='Tipo orientativo por matrícula. Corrígelo si la sección real del tramo es distinta; los tramos multicarril u otros casos especiales no se resuelven automáticamente.';
+ const label=document.createElement('label');label.textContent='Tipo de vía';
+ const kind=document.createElement('select');kind.setAttribute('aria-label','Tipo de vía');kind.innerHTML='<option value="">Selecciona el tipo de vía</option><option value="dual">Autovía / autopista</option><option value="single">Carretera convencional</option>';
+ label.append(kind);box.append(summary,label,hint);road.after(box);
+ const style=document.createElement('style');style.textContent='#wsRoadKind{margin:4px 0 8px}#wsRoadKind>summary{cursor:pointer;font-size:12px;color:#40566a;line-height:1.5;padding:4px 0}#wsRoadKind label{margin:4px 0}#wsRoadKind .hint{margin:4px 0}#case option:disabled{color:#607385}';document.head.append(style);
+ const names={dual:'Autovía / autopista',single:'Convencional'};
+ let key=null,manual=false,rendered=null;
+ function render(value,preferred,force=false){
+  if(rendered!==value||force){
+   const keep=preferred!==undefined?preferred:caseSelect.value;const placeholder=new Option('Selecciona la actuación','',false,false);placeholder.disabled=true;
+   caseSelect.replaceChildren(placeholder,...(roadCases[value]||[]).map(([v,t])=>new Option(t,v,v==='right',false)));
+   caseSelect.value=roadCases[value]?.some(x=>x[0]===keep)?keep:'';
+   rendered=value;
+  }else if(preferred!==undefined){caseSelect.value=roadCases[value]?.some(x=>x[0]===preferred)?preferred:'';}
+  kind.value=value;caseSelect.required=true;
+  summary.textContent=value?names[value]+' · '+(manual?'selección manual':'detectada por matrícula')+' · cambiar':'Tipo de vía no identificado · seleccionar';
+  if(!value)box.open=true;
+  // Mantener toda selección técnicamente pendiente accesible, pero sin realizar un cálculo no implementado.
+  caseSelect.disabled=!value;
+  kind.required=!value;
+ }
+ function refresh(preferred,force=false){
+  const next=normalizeRoadCode(road.value);if(next!==key){key=next;manual=false;}
+  render(manual?kind.value:roadKind(next),preferred,force);
+ }
+ function restore(values){
+  key=normalizeRoadCode(values.road??road.value);
+  const detected=roadKind(key),saved=caseRoadKind(values.case);
+  // Un proyecto antiguo ya eligió una tipología: conservar la decisión explícita, no el estado de otro proyecto.
+  manual=!!saved&&saved!==detected;render(saved||detected,values.case,true);box.open=!kind.value;
+ }
+ road.addEventListener('input',()=>refresh());
+ road.addEventListener('change',()=>{road.value=normalizeRoadCode(road.value);refresh();});
+ road.addEventListener('blur',()=>{road.value=normalizeRoadCode(road.value);refresh();});
+ kind.addEventListener('change',()=>{manual=true;render(kind.value,undefined,true);if(kind.value)box.open=false;caseSelect.dispatchEvent(new Event('change',{bubbles:true}));});
+ const caseLabel=caseSelect.previousElementSibling;if(caseLabel?.tagName==='LABEL'){caseLabel.textContent='Actuación';caseLabel.htmlFor='case';}
+ const roadLabel=road.previousElementSibling;if(roadLabel?.tagName==='LABEL')roadLabel.htmlFor=road.id;
+ road.required=true;refresh(initialCase,true);
+ form.addEventListener('reset',()=>queueMicrotask(()=>{key=null;manual=false;refresh('right',true);box.open=false;if(caseSelect.value==='right'){build();tab('plan');}}));
+ return {refresh,restore,kind:()=>kind.value};
+}
+
 function init(){
  const form=document.querySelector('#rightMain .config form');if(!form||document.getElementById('geoSection'))return;
  const first=form.querySelector('details');
@@ -2147,6 +2209,8 @@ function init(){
   }catch(_){clearStreetSession();return null;}
  }
  function restoreFormValues(values){
+  if(typeof values.road==='string')fields[0].value=values.road;
+  roadSelector.restore(values);
   leftMedianUse.value=typeof values.leftMedianUse==='string'?values.leftMedianUse:'';
   for(const el of form.querySelectorAll('input[id],select[id],textarea[id]')){
    if(!Object.prototype.hasOwnProperty.call(values,el.id))continue;
@@ -2193,9 +2257,11 @@ function init(){
  
  // El caso derecho conserva su motor, edición, proyectos y vista de conductor.
  const caseSelect=document.getElementById('case');
- const leftOption=[...caseSelect.options].find(o=>o.value==='left');
- if(leftOption)leftOption.textContent='Autovía · 2+2 · carril izquierdo (prediseño)';
- const laneNav=document.getElementById('openRight');if(laneNav)laneNav.textContent='Autovía · cierres de carril';
+ const roadSelector=roadCaseSelector(form,fields[0],caseSelect);
+ const laneNav=document.getElementById('openRight');if(laneNav)laneNav.textContent='Actuación';
+ const catalogNav=document.getElementById('openCatalog');if(catalogNav)catalogNav.textContent='Catálogo de casos';
+ const shoulderNav=document.getElementById('openShoulder');if(shoulderNav)shoulderNav.hidden=true;
+ const navStyle=document.createElement('style');navStyle.textContent='#caseNav #openShoulder[hidden]{display:none!important}';document.head.append(navStyle);
  let mobileUi=null;
  const leftSelected=()=>caseSelect.value==='left';
  const medianInput=document.getElementById('median'),medianField=document.createElement('div');medianField.className='no-print';
@@ -2299,10 +2365,41 @@ function init(){
    return true;
   }catch(e){if(rev===revision)status.textContent=(e.name==='AbortError'?'IGN: consulta cancelada o tiempo agotado.':e.message)+' · No apto para implantación.';}finally{clearTimeout(timer);if(rev===revision){btn.disabled=false;if(!resumeView&&matchMedia('(max-width:850px)').matches&&!mapBox.hidden)mapBox.scrollIntoView({block:'start',behavior:'smooth'});}}
  }
- form.addEventListener('submit',e=>{if(leftSelected()){e.preventDefault();e.stopImmediatePropagation();generateLeft(false,null,leftCurrent);}},true);
- caseSelect.addEventListener('change',()=>{updateLeftMedian();if(leftSelected())showBlocked('Cierre izquierdo seleccionado · pulsa Generar y localizar o Generar plano sin mapa.');});
+ // Único acceso a las actuaciones desde la ficha de carretera y PPKK.
+ function openShoulderFromForm(){
+  try{
+   const p=pkPair(initial.value,end.value);sync();
+   const road=normalizeRoadCode(fields[0].value);
+   if(!/^[A-Z0-9-]{1,20}$/.test(road))throw Error('Carretera inválida.');
+   // El módulo 3.2 es exclusivamente autovía 2+2; jamás se reutiliza para convencional.
+   if(roadSelector.kind()!=='dual')throw Error('El módulo de arcén disponible solo admite autovía 2+2.');
+   const shForm=document.getElementById('shForm');HTMLFormElement.prototype.reset.call(shForm);
+   const map={shRoad:road,shPK:formatPK(p.a),shDir:String(p.dir),shLen:String(p.len),shW:document.getElementById('width').value,shO:document.getElementById('outside').value,shI:document.getElementById('inside').value,shMedian:document.getElementById('median').value,shIMD:document.getElementById('imd').value,shCat:document.getElementById('category').value,shConditions:document.getElementById('regime').value==='short'&&document.getElementById('visibility').value!=='complex'?'pending':'complex'};
+   for(const [id,value] of Object.entries(map))document.getElementById(id).value=value;
+   if(!shForm.checkValidity())throw Error('Algún parámetro no es compatible con el supuesto de arcén. Revisa los ajustes avanzados.');
+   showBlocked('Corte de arcén · consulta el módulo 3.2.');
+   shBlock('Generando corte de arcén con los datos introducidos…');
+   mobileUi?.showForm();document.getElementById('openShoulder').click();
+   if(matchMedia('(max-width:850px)').matches)requestAnimationFrame(()=>document.querySelector('#shoulderMain>.panel:not(.config)')?.scrollIntoView({block:'start'}));
+  }catch(e){status.textContent=e.message;}
+ }
+ form.addEventListener('submit',e=>{
+  const selected=caseSelect.value;
+  if(leftSelected()){e.preventDefault();e.stopImmediatePropagation();generateLeft(false,null,leftCurrent);return;}
+  if(selected==='shoulder'){e.preventDefault();e.stopImmediatePropagation();openShoulderFromForm();return;}
+  if(['transfer','convShoulder','single'].includes(selected)){
+   e.preventDefault();e.stopImmediatePropagation();
+   const title=roadCases[roadSelector.kind()]?.find(q=>q[0]===selected)?.[1]?.replace(' · pendiente','')||'Actuación';
+   showBlocked(title+' · generación automática aún no disponible. No se genera un plano ni un inventario. Puedes consultar los casos del Manual en el catálogo.');
+   document.getElementById('nightRoute').classList.add('hidden');
+   mobileUi?.showResult(false);return;
+  }
+ },true);
+ caseSelect.addEventListener('change',()=>{updateLeftMedian();if(leftSelected())showBlocked('Cierre izquierdo seleccionado · genera la actuación.');});
+ fields[0].addEventListener('input',()=>updateLeftMedian());
 
  btn.addEventListener('click',async()=>{
+ fields[0].value=normalizeRoadCode(fields[0].value);roadSelector.refresh();if(!form.reportValidity())return;
  if(leftSelected()){const current=leftCurrent;await generateLeft(true,null,current);return;}
  if(document.getElementById('case').value!=='right'||document.getElementById('regime').value!=='short'){form.requestSubmit();return;}
  const returning=resume;resume=null;if(!returning)clearStreetSession();
