@@ -2168,7 +2168,7 @@ function mobileWorkspace(form,first,section,output,mapBox,projectBox,preferReal)
  function showForm(){main.classList.remove('ws-mobile-result');first.open=true;back.hidden=!available;try{stop();}catch(_){}if(media.matches)config.scrollIntoView({block:'start',behavior:'smooth'});}
  back.addEventListener('click',()=>{if(available)showResult(false);});
  const dirty=()=>{available=false;back.hidden=true;};form.addEventListener('input',dirty,true);form.addEventListener('change',dirty,true);form.addEventListener('reset',()=>{dirty();showForm();});
- function adapt(){prov.open=!media.matches;planDetails.open=!media.matches;invDetails.open=!media.matches;if(media.matches){first.open=true;geoBtn.textContent='Generar actuación';}else geoBtn.textContent='Generar y localizar';}
+ function adapt(){prov.open=!media.matches;planDetails.open=!media.matches;invDetails.open=!media.matches;if(media.matches)first.open=true;geoBtn.textContent='Generar actuación';}
  media.addEventListener('change',adapt);adapt();
  // En impresión los detalles se conservan; al volver, recuperar su estado.
  let printState;window.addEventListener('beforeprint',()=>{printState=[planDetails.open,invDetails.open];planDetails.open=invDetails.open=true;});window.addEventListener('afterprint',()=>{if(printState){[planDetails.open,invDetails.open]=printState;printState=null;}});
@@ -2176,6 +2176,54 @@ function mobileWorkspace(form,first,section,output,mapBox,projectBox,preferReal)
  return {showResult,showForm,select};
 }
 
+
+
+function simplifyEntry(form,first,section,projectBox){
+ const style=document.createElement('style');style.textContent=`
+ #rightMain .ws-direct-map{border:0!important;padding:0!important;background:transparent!important;margin:0 0 14px!important}
+ #rightMain .ws-direct-map>summary{display:none!important}
+ #rightMain .ws-aerial{min-width:0;margin:0 0 12px}
+ #rightMain .ws-aerial h3{font-size:17px;margin:6px 0 4px;line-height:1.3}
+ #rightMain .ws-aerial .hint,#rightMain .ws-aerial .notice{font-size:12px;line-height:1.4;margin:4px 0}
+ #rightMain .ws-map-details{margin:8px 0 14px}
+ #rightMain #form>details:first-child{border:0;padding:0;background:transparent}
+ #rightMain #form>details:first-child>summary{display:none}
+ #rightMain #wsAdvanced>summary{font-weight:600}
+ #rightMain #wsAdvanced #wsProvince>summary{display:list-item!important;cursor:pointer}
+ #rightMain .entry-action{width:100%;min-height:50px;margin:13px 0 3px!important;font-weight:700}
+ #rightMain #wsAdvanced .ws-actions{margin-top:8px!important}
+ #rightMain #wsAdvanced #geoSection{margin:8px 0}
+ #rightMain #wsAdvanced #wsProvince{margin:0}
+ #rightMain #form #geoStatus:empty{display:none}
+ @media screen and (max-width:850px){
+  body:has(#rightMain.ws-mobile-shell:not(.ws-mobile-result):not(.hidden)) #caseNav{display:none!important}
+  #rightMain .config h2{font-size:19px!important;margin-bottom:8px!important}
+  #rightMain #form label{margin:8px 0 4px!important}
+  #rightMain #form #wsRoadKind{margin:2px 0 7px!important}
+  #rightMain #form #wsRoadKind>summary{padding:1px 0!important;min-height:0!important}
+  #rightMain .entry-action{margin-top:14px!important}
+  #rightMain .ws-aerial h3{font-size:16px}
+  #rightMain .ws-aerial>div:has(>img){margin:6px 0!important}
+ }
+ @media screen and (min-width:851px){#rightMain .entry-catalog{display:none}}
+ `;document.head.append(style);
+ const advanced=document.getElementById('wsAdvanced'),prov=document.getElementById('wsProvince'),btn=document.getElementById('geoLocate'),status=document.getElementById('geoStatus'),regime=document.getElementById('regime');
+ if(!advanced||!btn||!status||!regime)return;
+ const title=form.closest('.config')?.querySelector('h2');if(title)title.textContent='Nueva actuación';
+ const regimeLabel=regime.previousElementSibling;
+ const summary=advanced.querySelector('summary');
+ const updateOptions=()=>{summary.textContent='Más opciones'+(regime.value==='short'?'':' · '+(regime.value==='night'?'Nocturna':'Otro horario'));};
+ regime.addEventListener('change',updateOptions);form.addEventListener('reset',()=>queueMicrotask(updateOptions));updateOptions();
+ // Mantener los campos cartográficos en su contenedor original para conservar sus escuchas de invalidación.
+ first.append(btn,status);btn.classList.add('entry-action');btn.textContent='Generar actuación';
+ advanced.insertBefore(section,summary.nextSibling);
+ if(prov)prov.open=false;
+ if(regimeLabel?.tagName==='LABEL'){regimeLabel.textContent='Horario';summary.after(regimeLabel,regime);}else summary.after(regime);
+ const actions=form.querySelector(':scope > .buttons');if(actions)advanced.append(actions);
+ const hint=[...form.querySelectorAll(':scope > .hint')].find(x=>x.textContent.includes('valores precargados'));if(hint)advanced.append(hint);
+ const catalog=document.createElement('button');catalog.type='button';catalog.className='secondary entry-catalog';catalog.textContent='Catálogo de casos';catalog.style.cssText='width:100%;margin:8px 0 0;min-height:44px';catalog.addEventListener('click',()=>document.getElementById('openCatalog')?.click());advanced.append(catalog);
+ advanced.open=false;first.open=true;
+}
 
 function normalizeRoadCode(value){
  return norm(value).replace(/\s+/g,'').replace(/^([A-Z]+)(\d)/,'$1-$2');
@@ -2211,7 +2259,7 @@ function roadCaseSelector(form,road,caseSelect){
    rendered=value;
   }else if(preferred!==undefined){caseSelect.value=roadCases[value]?.some(x=>x[0]===preferred)?preferred:'';}
   kind.value=value;caseSelect.required=true;
-  summary.textContent=value?names[value]+' · '+(manual?'selección manual':'detectada por matrícula')+' · cambiar':'Tipo de vía no identificado · seleccionar';
+  summary.textContent=value?names[value]+' · '+(manual?'manual · ':'')+'cambiar':'Tipo de vía no identificado · seleccionar';
   if(!value)box.open=true;
   // Mantener toda selección técnicamente pendiente accesible, pero sin realizar un cálculo no implementado.
   caseSelect.disabled=!value;
@@ -2348,7 +2396,7 @@ function init(){
  const sync=()=>syncPKPair(initial,end,direction,length,pkHint,destination);
  for(const el of [initial,end]){el.addEventListener('input',sync);el.addEventListener('change',sync);el.addEventListener('blur',sync);}
  sync();
- function invalidate(message=''){leftCurrent=null;resetDriver();revision++;if(controller)controller.abort();out.replaceChildren();mapBox.hidden=true;mapBox.querySelector('summary').textContent='Mapa real · ámbito de señalización';status.textContent=message;btn.disabled=false;signature=null;calibration={uniform:0,points:[]};}
+ function invalidate(message=''){leftCurrent=null;resetDriver();revision++;if(controller)controller.abort();out.replaceChildren();mapBox.hidden=true;output.before(mapBox);mapBox.classList.remove('ws-direct-map');mapBox.querySelector('summary').textContent='Mapa real · ámbito de señalización';status.textContent=message;btn.disabled=false;signature=null;calibration={uniform:0,points:[]};}
  // Los campos cartográficos no modifican por sí solos el modelo de señalización.
  section.addEventListener('input',e=>{e.stopPropagation();clearStreetSession();resume=null;invalidate();});
  section.addEventListener('change',e=>{e.stopPropagation();clearStreetSession();resume=null;invalidate();});
@@ -2445,8 +2493,9 @@ function init(){
    if(rev!==revision||c.signal.aborted||!leftSelected())return;
    const pts=[a,b].map(pk=>({...pointAtPK(axis,pk),pk}));
    const stages=[['Preseñalización',p.start,m.start,'#facc15'],['Transición',m.start,m.end,'#f97316'],['Resguardo',m.end,0,'#fb923c'],['Obra',0,len,'#ef4444'],['Recuperación',len,p.end,'#22c55e']].filter(t=>t[2]>t[1]);
-   const heading=document.createElement('h3');heading.textContent='Ámbito de señalización sobre ortofoto';ws.plan.append(heading);
-   showMap(ws.plan,pts,axis,{stages:stages.map(([label,l,h,color])=>({label,color,line:axisSlice(axis,a+dir*l,a+dir*h)})),markers:p.rows.map((row,i)=>({number:i+1,items:[{label:'S'+String(i+1).padStart(2,'0'),name:assets[row.key].code+(row.value?' '+row.value:'')+(row.qty===2?' · pareja interior/exterior':' · exterior')}],...pointAtPK(axis,a+dir*row.s)}))},null,false,'PNOA / IGN · amarillo preseñalización, naranja transición / resguardo, rojo obra, verde recuperación y salida; azul calzada opuesta si disponible. Los números agrupan las parejas interior/exterior en una estación (salvo fin); no son posiciones transversales aprobadas.');
+   const aerial=document.createElement('section');aerial.className='ws-aerial';const heading=document.createElement('h3');heading.textContent='Ámbito de señalización sobre ortofoto';aerial.append(heading);
+   showMap(aerial,pts,axis,{stages:stages.map(([label,l,h,color])=>({label,color,line:axisSlice(axis,a+dir*l,a+dir*h)})),markers:p.rows.map((row,i)=>({number:i+1,items:[{label:'S'+String(i+1).padStart(2,'0'),name:assets[row.key].code+(row.value?' '+row.value:'')+(row.qty===2?' · pareja interior/exterior':' · exterior')}],...pointAtPK(axis,a+dir*row.s)}))},null,false,'PNOA / IGN · amarillo preseñalización, naranja transición / resguardo, rojo obra, verde recuperación y salida; azul calzada opuesta si disponible. Los números agrupan las parejas interior/exterior en una estación (salvo fin); no son posiciones transversales aprobadas.');
+   ws.plan.prepend(aerial);
    const driver=leftDriverModel(m,p,road,category,signConfig,v,sel);
    const slot=document.createElement('div');ws.viewer.replaceChildren(slot);
    let launched=false;
@@ -2551,7 +2600,7 @@ function init(){
  status.textContent=plan?'Ámbito localizado · mapa y PPKK disponibles':axis?'Solo eje de obra · ámbito incompleto':'Solo extremos aproximados · sin eje';
  const p=document.createElement('p');p.className='hint';p.textContent=road+' · Obra '+formatPK(a)+' → '+formatPK(b)+' · '+len+' m nominales.';out.append(p);
  if(plan){const info=document.createElement('p');info.className='hint';info.textContent='Ámbito '+formatPK(Math.round(bounds[0]))+' → '+formatPK(Math.round(bounds[1]))+' · '+Math.round(proposal.end-proposal.start)+' m nominales · '+Math.round(axis.length)+' m sobre eje cartográfico.';out.append(info);}
- showMap(out,pts,axis,plan);if(plan){
+ const aerial=document.createElement('section');aerial.className='ws-aerial';const aerialTitle=document.createElement('h3');aerialTitle.textContent=plan?'Ámbito de señalización sobre ortofoto':'Localización aproximada de la obra';aerial.append(aerialTitle);out.prepend(aerial);showMap(aerial,pts,axis,plan);if(plan){
   renderProposal(out,plan);
   attachPlacement(out,axis,proposal,a,dir,M,c.signal,calibration,next=>{if(rev===revision&&!c.signal.aborted)calibration=next;});
   let analysis;
@@ -2570,13 +2619,15 @@ function init(){
    launchDriver=()=>{if(started)return;started=true;attachDriverView(real,context,proposal,a,dir,model,c.signal,saveStreetSession,returning?.view);};
    mode.options[1].disabled=false;mode.options[1].textContent='Geometría real · experimental';modeBox.hidden=false;
    if(document.querySelector('#tabs [data-tab=persp].active')&&!returning?.view)preferGeoMode();
-   const open=document.createElement('button');open.type='button';open.className='secondary';open.textContent='Abrir vista del conductor · geometría real';open.style.cssText='width:100%;margin:8px 0;min-height:44px';
-   open.addEventListener('click',()=>{tab('persp');mode.value='real';switchDriver();persp.scrollIntoView({block:'start',behavior:'smooth'});});out.prepend(open);
+   // El visor se abre desde su pestaña principal, sin acceso duplicado en el mapa.
   }
 
  }
  const warning=document.createElement('p');warning.className='notice';warning.textContent=plan?'Posiciones longitudinales estimadas sobre el eje IGR-RT por calibración entre hitos. Las parejas se agrupan en una estación en el mapa general. Consulta Implantación georreferenciada para ver sus posiciones transversales teóricas. No verifica visibilidad, obstáculos ni implantación real.': 'Ámbito completo no localizado: '+axisError+'. No se colocan señales sobre un eje incompleto. '+(axis?'Se muestra únicamente el tramo de obra.':'Extremos aproximados por interpolación recta entre hitos.');out.append(warning);
- mapBox.hidden=false;mapBox.open=false;
+ const technical=document.createElement('details');technical.className='configGroup ws-map-details';const technicalTitle=document.createElement('summary');technicalTitle.textContent='Detalles cartográficos e implantación';technical.append(technicalTitle);
+ for(const el of [...out.children])if(el!==aerial&&el!==warning){if(el.tagName==='DIV'&&el.style.display==='flex')aerial.append(el);else technical.append(el);}
+ aerial.append(warning);if(technical.childElementCount>1)out.append(technical);
+ mapBox.classList.add('ws-direct-map');mapBox.hidden=false;mapBox.open=true;document.getElementById('plan').prepend(mapBox);
  if(returning?.view&&plan&&persp){tab('persp');mode.value='real';switchDriver();persp.scrollIntoView({block:'start'});}
  else if(matchMedia('(max-width:850px)').matches)output.scrollIntoView({block:'start',behavior:'smooth'});
  }catch(e){if(rev===revision)status.textContent=e.name==='AbortError'?'IGN: tiempo agotado o consulta cancelada.':'No se pudo localizar (IGN): '+e.message;}finally{clearTimeout(timer);if(rev===revision){btn.disabled=false;}}
@@ -2680,7 +2731,7 @@ function init(){
  reloadProjects();
  simplifyWorkspace(form,first,section,output,mapBox,projectBox);
  mobileUi=mobileWorkspace(form,first,section,output,mapBox,projectBox,preferGeoMode);
- initDriverLayout(output,mapBox);organizeShoulderDriver();
+ initDriverLayout(output,mapBox);organizeShoulderDriver();simplifyEntry(form,first,section,projectBox);
  const stored=readStreetSession();
  if(stored){try{
   if(stored.kind==='left'){
