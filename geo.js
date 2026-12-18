@@ -1246,6 +1246,104 @@ function leftDriverModel(m,p,road,category,cfg,read,select){
  return {model,proposal:{road,start:p.start,end:p.end,items:items.sort((a,b)=>a.s-b.s),len:m.len}};
 }
 
+
+function driverOptions(){
+ const details=document.createElement('details');details.className='driver-options configGroup';
+ const summary=document.createElement('summary');summary.textContent='Ajustes y análisis del visor';details.append(summary);return details;
+}
+function driverSpeedRow(speed,rate){
+ const row=speed.closest('.two');if(!row||row!==rate.closest('.two'))return null;
+ const speedCell=speed.closest('div'),rateCell=rate.closest('div');
+ const rename=(el,label)=>{const l=el.closest('label')||el.previousElementSibling;if(l?.tagName==='LABEL'){const t=[...l.childNodes].find(n=>n.nodeType===3);if(t)t.nodeValue=label;}};
+ rename(speed,'Velocidad (km/h)');rename(rate,'Ritmo');
+ row.classList.add('driver-speed-row');row.prepend(speedCell,rateCell);
+ return row;
+}
+function driverNotice(text,critical=false){
+ const el=document.createElement('p');el.className='driver-notice'+(critical?' driver-critical':'');el.textContent=text;return el;
+}
+function organizeRealDriver(panel,controls,status,canvas,slider,position,relief,driveSpeed,playRate,lane,eye,fov,reliefStatus,play,playStatus,topo,topoStatus,left,model){
+ panel.classList.add('driver-view');controls.classList.add('driver-controls');
+ const detail=driverOptions(),longNote=controls.lastElementChild,original=panel.querySelector('p.notice');
+ const view=canvas.parentElement,loc=panel.querySelector('[data-position]').parentElement,next=panel.querySelector('[data-next]'),angle=panel.querySelector('[data-angle]'),jumps=controls.querySelector('.jump');
+ const speedRow=driverSpeedRow(driveSpeed,playRate),cameraRow=lane.closest('.two');
+ const positionDetail=document.createElement('p');positionDetail.className='hint';positionDetail.dataset.positionDetail='';
+ const overlay=driverNotice('Simulación geométrica · no acredita la visibilidad ni la implantación.');
+ const omitted=left&&model.omitted?.length?driverNotice('Elementos omitidos por falta de encaje: '+model.omitted.join(', ')+'.',true):null;
+ if(omitted)controls.prepend(omitted);
+ controls.append(view,overlay,loc,next,speedRow,play,playStatus,slider.closest('label'),jumps);
+ detail.append(relief.closest('label'),reliefStatus,topo.closest('label'),topoStatus,cameraRow,positionDetail,angle,controls.querySelector('[data-sight]'),controls.querySelector('[data-compare]').closest('details'),original,longNote);
+ // Los avisos de cobertura y fallo permanecen visibles; el diagnóstico ordinario se agrupa.
+ const axisWarning=driverNotice('');axisWarning.hidden=true;view.after(axisWarning);
+ controls.append(detail);
+ return {details:detail,axisWarning,ready(warning){detail.append(status);axisWarning.textContent=warning||'';axisWarning.hidden=!warning;},error(){panel.prepend(status);}};
+}
+function organizeSchematicDriver(root){
+ const canvas=root.querySelector('#scene'),speed=root.querySelector('#driveSpeed'),rate=root.querySelector('#playRate');if(!canvas||!speed||!rate)return driverOptions();
+ root.classList.add('driver-view');
+ const speedRow=driverSpeedRow(speed,rate),cells=[...speedRow.children],detail=driverOptions();
+ const view=canvas.parentElement,head=root.querySelector('.sceneHead'),camera=root.querySelector('#camera'),jumps=root.querySelector('.jump'),actions=root.querySelector('#play').closest('.buttons'),note=root.lastElementChild;
+ const cameraOptions=document.createElement('div');cameraOptions.className='driver-camera-grid';
+ for(const c of cells.slice(2))cameraOptions.append(c);
+ detail.append(cameraOptions,head,note);
+ root.append(view,driverNotice('Vista esquemática · carretera recta · visibilidad real no comprobada.'),root.querySelector('#cameraLabel'),root.querySelector('#nextSign'),speedRow,actions,camera.previousElementSibling,camera,jumps,detail);
+ return detail;
+}
+function organizeShoulderDriver(){
+ const root=document.getElementById('shView'),canvas=document.getElementById('shScene');if(!root||!canvas)return;
+ const view=canvas.parentElement,camera=document.getElementById('shCam'),cameraLabel=document.getElementById('shCamLabel'),options=root.querySelector('.two'),actions=root.querySelector('.buttons'),label=camera.previousElementSibling,detail=driverOptions();
+ root.classList.add('driver-view');detail.append(options);root.append(view,driverNotice('Vista esquemática · visibilidad real no comprobada.'),cameraLabel,actions,label,camera,detail);
+}
+function makeViewerAlert(alert,title,...children){
+ const box=document.createElement('details');box.className='driver-alert-details';const summary=document.createElement('summary');summary.append(title);box.append(summary,...children);
+ box.open=!document.getElementById('rightMain')?.classList.contains('ws-driving');alert.replaceChildren(box);
+}
+function initDriverLayout(output,mapBox){
+ const style=document.createElement('style');style.textContent=`
+ .driver-view{min-width:0}
+ .driver-view .view{margin:0 0 6px;border-radius:8px;overflow:hidden}
+ .driver-view .view canvas{display:block;width:100%;height:auto;max-width:100%}
+ .driver-view .driver-speed-row,.driver-view .driver-camera-grid{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:8px;align-items:end;margin:8px 0}
+ .driver-view .driver-speed-row>div,.driver-view .driver-camera-grid>div{min-width:0}
+ .driver-view .driver-speed-row label{display:block;font-size:13px;font-weight:650;margin:0 0 4px;line-height:1.3}
+ .driver-view .driver-speed-row select{display:block;width:100%;height:44px;min-height:44px;margin:4px 0 0;box-sizing:border-box;font-size:16px}
+ .driver-view .driver-notice{margin:5px 0;font-size:12px;color:#526373;line-height:1.4}
+ .driver-view .driver-critical{background:#fff1f1;color:#842525;border-left:3px solid #b91c1c;padding:7px 9px;border-radius:4px}
+ .driver-view .driver-notice[hidden],.driver-view .hint:empty,.driver-view .muted:empty{display:none!important}
+ .driver-view .nextSign{margin:4px 0;padding:7px 9px;font-size:12px;line-height:1.4}
+ .driver-view .driver-options{margin:9px 0!important;padding:7px 10px!important}
+ .driver-view .driver-options>summary{min-height:42px;align-content:center;font-size:13px;font-weight:650;color:#173e62;cursor:pointer}
+ .driver-view .driver-options .sceneHead{margin:8px 0}
+ .driver-view .driver-options .sceneHead .hint,.driver-view .driver-options .sceneHead strong{display:none}
+ .driver-view .driver-options .sceneHead>div:has(strong){display:none}
+ .driver-view .jump{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin:6px 0}
+ .driver-view .jump button{min-width:0;padding:6px 3px;font-size:12px}
+ .driver-view .buttons:not(.jump){margin:7px 0}
+ .driver-view [data-play]{margin:4px 0!important}
+ .driver-alert-details>summary{cursor:pointer;line-height:1.5}
+ #rightMain.ws-driving #metrics,#rightMain.ws-driving #tabs>details,#rightMain.ws-driving .ws-map:not(.ws-left-map){display:none!important}
+ #rightMain.ws-driving #status{font-size:12px;padding:7px 9px;margin:5px 0}
+ #rightMain.ws-driving .ws-alert{padding:6px 9px;margin:5px 0;font-size:12px}
+ #rightMain.ws-driving .ws-alert details:not([open])>summary{min-height:0}
+ #rightMain.ws-driving #geoOutput>.ws-alert{margin-bottom:5px}
+ @media screen and (max-width:850px){
+  .driver-view .driver-speed-row select{height:46px;min-height:46px}
+  .driver-view .jump button{min-height:40px;font-size:11px}
+  .driver-view .driver-options .configGroup{margin:5px 0!important}
+  #rightMain.ws-driving #wsGeoMirror{font-size:11px;line-height:1.35;margin:3px 0}
+  #rightMain.ws-driving #wsMobileHeading{font-size:16px}
+ }
+ `;document.head.append(style);
+ const main=document.getElementById('rightMain'),persp=document.getElementById('persp');mapBox.classList.add('ws-map');
+ let previous=null;
+ const sync=()=>{
+  const left=!mapBox.hidden&&!!mapBox.querySelector('.ws-left-section[data-view=viewer]:not([hidden])'),right=!output.classList.contains('hidden')&&!persp.classList.contains('hidden');
+  const on=left||right;if(on===previous)return;previous=on;main.classList.toggle('ws-driving',on);
+  for(const d of main.querySelectorAll('.driver-alert-details'))d.open=!on;
+ };
+ const obs=new MutationObserver(sync);obs.observe(persp,{attributes:true,attributeFilter:['class']});obs.observe(output,{attributes:true,attributeFilter:['class']});obs.observe(mapBox,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden']});sync();
+}
+
 function attachDriverView(slot,context,proposal,a,dir,model,parentSignal,saveStreetSession,resumeView){
  const left=model.side==='left';
  const panel=document.createElement('div');
@@ -1265,6 +1363,8 @@ function attachDriverView(slot,context,proposal,a,dir,model,parentSignal,saveStr
   notice.textContent='CIERRE IZQUIERDO · simulación del prediseño. '+(model.omitted.length?model.omitted.length+' elementos sin encaje transversal se omiten del visor y del ensayo de visibilidad: '+model.omitted.join(', ')+'. ':'')+'Los conos longitudinales son ilustrativos. No se acredita una solución utilizable; revisa la tabla de encaje. Búsqueda automática de posiciones alternativas no disponible para este caso.';
   panel.prepend(notice);
  }
+ const layout=organizeRealDriver(panel,controls,status,canvas,slider,position,relief,driveSpeed,playRate,lane,eye,fov,reliefStatus,play,playStatus,topo,topoStatus,left,model);
+ if(left){const detailed=panel.querySelector(':scope > p.notice');if(detailed)layout.details.append(detailed);}
  let sightEpoch=0,sightSurface=null,altEpoch=0,panelEpoch=0;
  function resetPanelReview(){panelEpoch++;panelRun.disabled=false;panelResult.replaceChildren();panelStatus.textContent='';}
  panelGap.addEventListener('input',resetPanelReview);
@@ -1459,7 +1559,7 @@ function attachDriverView(slot,context,proposal,a,dir,model,parentSignal,saveStr
     lastTick=playing?now:null;
    }
    // Limitar a unos 30 fotogramas/s durante el movimiento; el reloj conserva la velocidad.
-   if(!playing||now-lastDraw>=30){try{draw();lastDraw=now;}catch(e){pause('Recorrido detenido.');status.textContent='No se pudo dibujar la perspectiva: '+e.message;}}
+   if(!playing||now-lastDraw>=30){try{draw();lastDraw=now;}catch(e){pause('Recorrido detenido.');status.textContent='No se pudo dibujar la perspectiva: '+e.message;layout.error();}}
    if(playing)request();
   });
  }
@@ -1607,10 +1707,11 @@ function attachDriverView(slot,context,proposal,a,dir,model,parentSignal,saveStr
   ctx.textAlign='right';ctx.fillText(proposal.road+' · '+formatPK(Math.round(a+dir*s)),W-12,23);
   panel.querySelector('[data-streetview]').href=streetViewURL(pointAtPK(data.axis,a+dir*s),driverFrame(line,s));
   const phase=s<m.start?'Aproximación':s<m.end?'Transición':s<0?'Resguardo':s<m.len?'Obra':s<m.len+m.recovery?'Recuperación':'Salida';
-  panel.querySelector('[data-position]').textContent=phase+' · PK '+formatPK(Math.round(a+dir*s))+' · Estación '+Math.round(s)+' m'+(terrain?' · Cota visual '+driverElevation(terrain,s).toFixed(1)+' m · Pendiente visual '+(proj.grade*100).toFixed(1)+' %':'');
+  panel.querySelector('[data-position]').textContent=phase+' · PK '+formatPK(Math.round(a+dir*s));
+  panel.querySelector('[data-position-detail]').textContent='Estación '+Math.round(s)+' m'+(terrain?' · Cota visual '+driverElevation(terrain,s).toFixed(1)+' m · Pendiente visual '+(proj.grade*100).toFixed(1)+' %':'');
   const next=proposal.items.find(x=>x.label.startsWith('S')&&x.s>=s);const nextPanel=proposal.items.find(x=>x.label.startsWith('P')&&x.s>=s);
   const ahead=q=>Math.max(0,Math.round(travel?travelInterpolate(travel,q.s,'s','d')-travelInterpolate(travel,s,'s','d'):q.s-s));
-  panel.querySelector('[data-next]').textContent=(next?(left?'Próxima señal representada: ':'Próxima señal: ')+next.name+' · '+ahead(next)+' m':left?'No quedan señales representadas por delante.':'No quedan señales verticales por delante.')+(nextPanel?' · Próximo panel '+nextPanel.label+' · '+ahead(nextPanel)+' m':'')+(next||nextPanel?' · Distancias sobre el eje visual, no de percepción.':'');
+  panel.querySelector('[data-next]').textContent=(next?'Señal: '+next.name+' · '+ahead(next)+' m':'Sin más señales representadas.')+(nextPanel?' · Panel '+nextPanel.label+' · '+ahead(nextPanel)+' m':'')+(next||nextPanel?' (distancia geométrica)':'');
   const ang=o=>{const v=plateIncidence(line,proj.observer,m.w,o);return Math.round(v.angle)+'°'+(v.front?'':' (reverso)');};
   const aa=[];
   if(next){const list=objects.filter(o=>o.label===next.label);if(list.length)aa.push(next.label+': '+list.map(o=>o.side+' '+ang(o)).join(' / '));}
@@ -1635,11 +1736,11 @@ function attachDriverView(slot,context,proposal,a,dir,model,parentSignal,saveStr
    if(model.longType!=='pending')for(const q of model.longs){const [w,h]=dims(model.longType,model.category);objects.push({s:q.s,x:q.x,key:model.longType,w,h,base:0,k:'baliza'});}
    }
    status.textContent='Eje disponible: PK '+formatPK(Math.round(a+dir*start))+' → '+formatPK(Math.round(a+dir*end))+'. Suavizado visual del eje: diferencia máxima muestreada '+line.deviation.toFixed(1)+' m. Cuerdas curvadas por continuidad: '+line.recovered+'; rectas protegidas entre giros contrarios: '+line.protectedStraights+'; microgiros aislados regularizados: '+line.suppressed+'. '+data.warning;
-   ready=true;controls.hidden=false;
+   ready=true;controls.hidden=false;layout.ready(data.warning);
    if(resumeView){for(const [el,key] of [[driveSpeed,'driveSpeed'],[playRate,'playRate'],[lane,'lane'],[eye,'eye'],[fov,'fov']])if([...el.options].some(o=>o.value===resumeView[key]))el.value=resumeView[key];}
    syncPosition(resumeView&&Number.isFinite(resumeView.station)?resumeView.station:Math.max(min,Math.ceil(proposal.start-150)));rebuildTravel();request();
    if(resumeView)playStatus.textContent='Posición recuperada de Street View · recorrido en pausa.';
-  }catch(e){if(!parentSignal.aborted&&panel.isConnected)status.textContent='Vista geométrica no disponible: '+e.message;}
+  }catch(e){if(!parentSignal.aborted&&panel.isConnected){status.textContent='Vista geométrica no disponible: '+e.message;layout.error();}}
  })();
 }
 
@@ -1897,13 +1998,13 @@ function leftWorkspace(out,m,p,raw,c,category){
  const caption=document.createElement('strong');caption.textContent='Avisos automáticos · prediseño';
  const reasons=document.createElement('ul');
  for(const t of [...(omitted?[omitted+' paneles sin encaje en la sección de ensayo.']:[]),...(signs?[signs+' señales sin encaje en la sección de ensayo.']:[]),...(raw.clearWidth===null?['Anchura libre real desconocida.']:[]),...(!raw.vaKnown?['Velocidad de aproximación no medida.']:[]),...(raw.risk==='unknown'?['Riesgo sin evaluar: balizamiento longitudinal no resuelto.']:[]),'Visibilidad y condiciones reales no verificadas. No apto para implantación.']){const li=document.createElement('li');li.textContent=t;reasons.append(li);}
- alert.append(caption,reasons);if(omitted||signs)alert.classList.add('ws-critical');out.append(alert);
+ makeViewerAlert(alert,caption,reasons);if(omitted||signs)alert.classList.add('ws-critical');out.append(alert);
  const nav=document.createElement('div');nav.className='ws-tabs no-print';nav.setAttribute('role','group');nav.setAttribute('aria-label','Resultados del cierre izquierdo');
  const sections={},buttons={};
  function select(key){for(const k of Object.keys(sections)){sections[k].hidden=k!==key;buttons[k].classList.toggle('active',k===key);buttons[k].setAttribute('aria-pressed',String(k===key));}}
  for(const [key,label] of [['plan','Plano'],['viewer','Visor'],['inventory','Inventario']]){
   const b=document.createElement('button');b.type='button';b.textContent=label;b.className='secondary';b.addEventListener('click',()=>select(key));nav.append(b);buttons[key]=b;
-  sections[key]=document.createElement('section');sections[key].className='ws-left-section';
+  sections[key]=document.createElement('section');sections[key].className='ws-left-section';sections[key].dataset.view=key;
  }
  out.append(nav,...Object.values(sections));select('plan');
  sections.viewer.textContent='Genera y localiza la actuación para abrir el visor sobre el eje real de la calzada.';
@@ -1964,7 +2065,7 @@ function simplifyWorkspace(form,first,section,output,mapBox,projectBox){
   const title=document.createElement('strong');title.textContent='Avisos automáticos · '+(critical.length||moreCritical.length?'incidencias del modelo':'condiciones pendientes de confirmar');
   const ul=document.createElement('ul');for(const t of [...new Set([...critical,...moreCritical]),'Visibilidad, espacio y condiciones reales sin verificar. No apto para implantación.']){const li=document.createElement('li');li.textContent=t;ul.append(li);}
   const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent='Ver detalles técnicos ('+warn+' avisos del modelo)';b.addEventListener('click',()=>{more.open=true;tab('checks');});
-  alert.replaceChildren(title,ul,b);alert.classList.toggle('ws-critical',!!(critical.length||moreCritical.length));alert.hidden=false;
+  makeViewerAlert(alert,title,ul,b);alert.classList.toggle('ws-critical',!!(critical.length||moreCritical.length));alert.hidden=false;
  };
  const checks=document.getElementById('checksBody');if(checks)new MutationObserver(refresh).observe(checks,{childList:true,subtree:true,characterData:true});
  new MutationObserver(refresh).observe(output,{attributes:true,attributeFilter:['class']});refresh();
@@ -2166,11 +2267,16 @@ function init(){
  const modeBox=document.createElement('div');modeBox.className='two no-print';modeBox.style.marginBottom='8px';
  modeBox.innerHTML='<div><label>Tipo de vista del conductor<select><option value="schematic">Esquemática</option><option value="real" disabled>Geometría real · localizar primero</option></select></label></div>';
  const mode=modeBox.querySelector('select'),schematic=document.createElement('div'),real=document.createElement('div');real.hidden=true;
- if(persp){schematic.append(...persp.childNodes);persp.append(modeBox,schematic,real);}
- let launchDriver=null;
- function switchDriver(){const on=mode.value==='real'&&!!launchDriver;schematic.hidden=on;real.hidden=!on;if(on){stop();launchDriver();}}
- mode.addEventListener('change',switchDriver);
- function resetDriver(){launchDriver=null;real.replaceChildren();mode.options[1].disabled=true;mode.options[1].textContent='Geometría real · localizar primero';mode.value='schematic';switchDriver();}
+ modeBox.className='no-print';modeBox.querySelector('label').firstChild.nodeValue='Tipo de vista';
+ let schematicOptions;
+ if(persp){schematic.append(...persp.childNodes);persp.append(schematic,real);schematicOptions=organizeSchematicDriver(schematic);schematicOptions.querySelector('summary').after(modeBox);}
+ let launchDriver=null,userPickedMode=false;
+ function switchDriver(){const on=mode.value==='real'&&!!launchDriver;schematic.hidden=on;real.hidden=!on;if(on){stop();launchDriver();const opts=real.querySelector('.driver-options');if(opts)opts.insertBefore(modeBox,opts.querySelector('summary').nextSibling);}else if(schematicOptions)schematicOptions.insertBefore(modeBox,schematicOptions.querySelector('summary').nextSibling);modeBox.hidden=!launchDriver;}
+ mode.addEventListener('change',()=>{userPickedMode=true;switchDriver();});
+ function preferGeoMode(){if(launchDriver&&!userPickedMode&&mode.value!=='real'){mode.value='real';switchDriver();}}
+ document.querySelector('#tabs [data-tab=persp]')?.addEventListener('click',preferGeoMode);
+ function resetDriver(){launchDriver=null;userPickedMode=false;if(schematicOptions)schematicOptions.insertBefore(modeBox,schematicOptions.querySelector('summary').nextSibling);real.replaceChildren();mode.options[1].disabled=true;mode.options[1].textContent='Geometría real · localizar primero';mode.value='schematic';switchDriver();}
+ modeBox.hidden=true;
 
  const status=section.querySelector('#geoStatus'),out=mapBox.querySelector('#geoOutput'),btn=section.querySelector('#geoLocate'),province=section.querySelector('#geoProvince');
  const fields=['road','pk','direction'].map(id=>document.getElementById(id));let revision=0,controller,signature=null,calibration={uniform:0,points:[]},activeProjectId=null,leftCurrent=null;
@@ -2342,9 +2448,7 @@ function init(){
    const heading=document.createElement('h3');heading.textContent='Ámbito de señalización sobre ortofoto';ws.plan.append(heading);
    showMap(ws.plan,pts,axis,{stages:stages.map(([label,l,h,color])=>({label,color,line:axisSlice(axis,a+dir*l,a+dir*h)})),markers:p.rows.map((row,i)=>({number:i+1,items:[{label:'S'+String(i+1).padStart(2,'0'),name:assets[row.key].code+(row.value?' '+row.value:'')+(row.qty===2?' · pareja interior/exterior':' · exterior')}],...pointAtPK(axis,a+dir*row.s)}))},null,false,'PNOA / IGN · amarillo preseñalización, naranja transición / resguardo, rojo obra, verde recuperación y salida; azul calzada opuesta si disponible. Los números agrupan las parejas interior/exterior en una estación (salvo fin); no son posiciones transversales aprobadas.');
    const driver=leftDriverModel(m,p,road,category,signConfig,v,sel);
-   const viewer=document.createElement('details');viewer.className='configGroup';const summary=document.createElement('summary');summary.textContent='Vista del conductor · geometría real del cierre izquierdo';viewer.append(summary);
-   const slot=document.createElement('div');viewer.append(slot);ws.viewer.replaceChildren(viewer);
-   const open=document.createElement('button');open.type='button';open.className='secondary';open.textContent='Abrir vista del conductor · cierre izquierdo';open.style.cssText='width:100%;margin:8px 0;min-height:44px';ws.viewer.prepend(open);
+   const slot=document.createElement('div');ws.viewer.replaceChildren(slot);
    let launched=false;
    const context=async()=>{
     const ac=new AbortController(),cancel=()=>ac.abort();
@@ -2358,9 +2462,8 @@ function init(){
     try{localStorage.setItem(storageKey,JSON.stringify({...captureProject(),kind:'left',time:Date.now(),view,projectId:activeProjectId}));return true;}catch(_){return false;}
    };
    function launch(){if(launched||c.signal.aborted)return;launched=true;attachDriverView(slot,context,driver.proposal,a,dir,driver.model,c.signal,saveView,resumeView);}
-   viewer.addEventListener('toggle',()=>{if(viewer.open)launch();});
-   open.addEventListener('click',()=>{viewer.open=true;launch();viewer.scrollIntoView({block:'start',behavior:'smooth'});});
-   if(resumeView){ws.select('viewer');viewer.open=true;launch();viewer.scrollIntoView({block:'start'});}else if(!ws.viewer.hidden){viewer.open=true;launch();}
+   const lazy=new MutationObserver(()=>{if(!ws.viewer.hidden)launch();});lazy.observe(ws.viewer,{attributes:true,attributeFilter:['hidden']});c.signal.addEventListener('abort',()=>lazy.disconnect(),{once:true});
+   if(resumeView){ws.select('viewer');launch();ws.viewer.scrollIntoView({block:'start'});}else if(!ws.viewer.hidden){launch();}
    status.textContent='Prediseño localizado · '+(m.panels.some(p=>!p.fit)||badSigns?'Hay paneles o señales que no caben. ':'')+'Vista del conductor disponible. Revisar espacio, visibilidad y señalización completa.';
    return true;
   }catch(e){if(rev===revision)status.textContent=(e.name==='AbortError'?'IGN: consulta cancelada o tiempo agotado.':e.message)+' · No apto para implantación.';}finally{clearTimeout(timer);if(rev===revision){btn.disabled=false;if(!resumeView&&matchMedia('(max-width:850px)').matches&&!mapBox.hidden)mapBox.scrollIntoView({block:'start',behavior:'smooth'});}}
@@ -2465,8 +2568,8 @@ function init(){
   if(persp){
    const model=M;let started=false;
    launchDriver=()=>{if(started)return;started=true;attachDriverView(real,context,proposal,a,dir,model,c.signal,saveStreetSession,returning?.view);};
-   mode.options[1].disabled=false;mode.options[1].textContent='Geometría real · experimental';
-   if(matchMedia('(max-width:850px)').matches&&document.querySelector('#tabs [data-tab=persp].active')&&!returning?.view){mode.value='real';switchDriver();}
+   mode.options[1].disabled=false;mode.options[1].textContent='Geometría real · experimental';modeBox.hidden=false;
+   if(document.querySelector('#tabs [data-tab=persp].active')&&!returning?.view)preferGeoMode();
    const open=document.createElement('button');open.type='button';open.className='secondary';open.textContent='Abrir vista del conductor · geometría real';open.style.cssText='width:100%;margin:8px 0;min-height:44px';
    open.addEventListener('click',()=>{tab('persp');mode.value='real';switchDriver();persp.scrollIntoView({block:'start',behavior:'smooth'});});out.prepend(open);
   }
@@ -2576,7 +2679,8 @@ function init(){
  window.addEventListener('storage',e=>{if(e.key===PROJECT_KEY)reloadProjects();});
  reloadProjects();
  simplifyWorkspace(form,first,section,output,mapBox,projectBox);
- mobileUi=mobileWorkspace(form,first,section,output,mapBox,projectBox,()=>{if(launchDriver&&mode.value!=='real'){mode.value='real';switchDriver();}});
+ mobileUi=mobileWorkspace(form,first,section,output,mapBox,projectBox,preferGeoMode);
+ initDriverLayout(output,mapBox);organizeShoulderDriver();
  const stored=readStreetSession();
  if(stored){try{
   if(stored.kind==='left'){
